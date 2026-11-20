@@ -27,7 +27,14 @@
 #include "version.h"
 
 static const int schema_version = 1;
-static const char *codec_name = "json-1";
+
+/* The value codec.  Lists and maps were first stored as JSON ("json-1");
+ * now they are stored in the binary format below ("bin-1").  The two can
+ * be told apart by their first byte, so a database may contain both.
+ */
+const char *const SqliteDatabase::codec_name = "bin-1";
+static const char *old_codec_name = "json-1";
+static const unsigned char BIN_V1 = 0x01;	/* JSON starts with [ or { */
 
 /* Verb permission bits that hold the dobj and iobj argument specs. */
 #define ARGSPEC_BITS ((OBJMASK << DOBJSHIFT) | (OBJMASK << IOBJSHIFT))
@@ -224,7 +231,7 @@ SqliteDatabase::check_schema(void)
     }
     if (s.step() == SQLITE_ROW)
 	codec = s.col_blob(0);
-    if (codec != codec_name) {
+    if (codec != codec_name && codec != old_codec_name) {
 	errlog("SQLITE: Unsupported value codec \"%s\" (expected \"%s\")\n",
 	       codec.c_str(), codec_name);
 	return false;
@@ -278,8 +285,15 @@ SqliteDatabase::column_value(Stmt& s, int type_col)
 	break;
     case _TYPE_LIST:
     case _TYPE_MAP:
-	if (!json_decode_value(s.col_blob(type_col + 1), &v))
-	    v.type = TYPE_NONE;
+	{
+	    std::string blob = s.col_blob(type_col + 1);
+	    bool ok = (!blob.empty() && (unsigned char) blob[0] == BIN_V1)
+		      ? bin_decode_value(blob, &v)
+		      : json_decode_value(blob, &v);
+
+	    if (!ok)
+		v.type = TYPE_NONE;
+	}
 	break;
     default:
 	errlog("SQLITE: Unknown type (%d) in stored value\n", type);
@@ -290,6 +304,188 @@ SqliteDatabase::column_value(Stmt& s, int type_col)
 }
 
 
+
+/* The binary format of a value: a type code (as in the text format) in
+ * one byte, followed by
+ *   int, obj, anon (number), catch, finally   zigzag varint
+ *   err                                       varint
+ *   str                                       varint length, then bytes
+ *   float                                     8 bytes, little-endian IEEE
+ *   list                                      varint count, then values
+ *   map                                       varint count, then keys and
+ *                                             values alternately
+ *   clear, none                               nothing
+ * A stored value is BIN_V1 followed by one encoded value.
+ */
+
+static bool
+get_varint(const unsigned char *&p, const unsigned char *end, uint64_t *out)
+{
+    uint64_t v = 0;
+    int shift = 0;
+
+    while (p < end && shift < 64) {
+	unsigned char c = *p++;
+
+	v |= (uint64_t) (c & 0x7F) << shift;
+	if (!(c & 0x80)) {
+	    *out = v;
+	    return true;
+	}
+	shift += 7;
+    }
+    return false;
+}
+
+static bool
+get_svarint(const unsigned char *&p, const unsigned char *end, int64_t *out)
+{
+    uint64_t u;
+
+    if (!get_varint(p, end, &u))
+	return false;
+    *out = (int64_t) (u >> 1) ^ -(int64_t) (u & 1);
+    return true;
+}
+
+/* Decodes one value at P (advancing P) into *OUT, a new reference.
+ * Returns false (with nothing stored) if the data is malformed.
+ */
+bool
+SqliteDatabase::bin_get(const unsigned char *&p, const unsigned char *end,
+			Var *out, int depth)
+{
+    Var v;
+    int64_t n;
+    uint64_t u;
+
+    if (p >= end || depth > 1000)
+	return false;
+
+    int tag = *p++;
+
+    switch (tag) {
+    case TYPE_CLEAR:
+	v.type = TYPE_CLEAR;
+	break;
+    case TYPE_NONE:
+	v.type = TYPE_NONE;
+	break;
+    case TYPE_INT:
+    case TYPE_OBJ:
+    case TYPE_CATCH:
+    case TYPE_FINALLY:
+	if (!get_svarint(p, end, &n))
+	    return false;
+	v.type = (var_type) tag;
+	v.v.num = (Num) n;
+	break;
+    case TYPE_ERR:
+	if (!get_varint(p, end, &u))
+	    return false;
+	v.type = TYPE_ERR;
+	v.v.err = (enum error) u;
+	break;
+    case _TYPE_STR:
+	{
+	    if (!get_varint(p, end, &u) || u > (uint64_t) (end - p))
+		return false;
+	    std::string str((const char *) p, (size_t) u);
+	    p += u;
+	    v.type = TYPE_STR;
+	    v.v.str = str_dup(str.c_str());
+	}
+	break;
+    case _TYPE_FLOAT:
+	{
+	    uint64_t bits = 0;
+	    double d;
+
+	    if (end - p < 8)
+		return false;
+	    for (int i = 0; i < 8; i++)
+		bits |= (uint64_t) p[i] << (8 * i);
+	    p += 8;
+	    memcpy(&d, &bits, sizeof(d));
+	    v = new_float(d);
+	}
+	break;
+    case _TYPE_ANON:
+	if (!get_svarint(p, end, &n))
+	    return false;
+	v = anon_from_ref_id((Objid) n);
+	break;
+    case _TYPE_LIST:
+	{
+	    /* Every element takes at least one byte. */
+	    if (!get_varint(p, end, &u) || u > (uint64_t) (end - p))
+		return false;
+	    int count = (int) u;
+
+	    v = new_list(count);
+	    for (int i = 1; i <= count; i++) {
+		if (!bin_get(p, end, &v.v.list[i], depth + 1)) {
+		    for (int k = i; k <= count; k++)
+			v.v.list[k] = Var::new_int(0);
+		    free_var(v);
+		    return false;
+		}
+	    }
+	}
+	break;
+    case _TYPE_MAP:
+	{
+	    if (!get_varint(p, end, &u) || u > (uint64_t) (end - p) / 2)
+		return false;
+	    v = new_map();
+	    for (uint64_t i = 0; i < u; i++) {
+		Var key, value;
+
+		if (!bin_get(p, end, &key, depth + 1))
+		    goto bad_map;
+		if (!bin_get(p, end, &value, depth + 1)) {
+		    free_var(key);
+		    goto bad_map;
+		}
+		v = mapinsert(v, key, value);
+	    }
+	    break;
+	  bad_map:
+	    free_var(v);
+	    return false;
+	}
+    default:
+	return false;
+    }
+
+    *out = v;
+    return true;
+}
+
+/* Decodes a stored value in the binary format into *OUT, a new reference.
+ * Returns false (after logging) if it is malformed.
+ */
+bool
+SqliteDatabase::bin_decode_value(const std::string& blob, Var *out)
+{
+    const unsigned char *p = (const unsigned char *) blob.data();
+    const unsigned char *end = p + blob.size();
+    Var v;
+
+    if (p < end && *p == BIN_V1) {
+	p++;
+	if (bin_get(p, end, &v, 0)) {
+	    if (p == end) {
+		*out = v;
+		return true;
+	    }
+	    free_var(v);
+	}
+    }
+    errlog("SQLITE: Malformed stored value (%u bytes)\n",
+	   (unsigned) blob.size());
+    return false;
+}
 
 /*********** Objects ***********/
 
@@ -634,6 +830,108 @@ SqliteDatabase::load_db(void)
 
 /*********** Writing (may run on the writer thread) ***********/
 
+static void
+put_varint(std::string& o, uint64_t v)
+{
+    while (v >= 0x80) {
+	o += (char) (v | 0x80);
+	v >>= 7;
+    }
+    o += (char) v;
+}
+
+static void
+put_svarint(std::string& o, int64_t v)
+{
+    put_varint(o, ((uint64_t) v << 1) ^ (uint64_t) (v >> 63));
+}
+
+struct bin_map_data {
+    std::string *o;
+    const FlatFileDatabase::AnonResolver *anon;
+};
+
+/* Appends V in the binary format (see bin_get()).  Like the JSON encoder,
+ * this depends only on V and ANON, and allocates nothing through
+ * mymalloc().
+ */
+static void
+bin_put(std::string& o, Var v, const FlatFileDatabase::AnonResolver& anon)
+{
+    int type = (int) v.type;
+
+    switch (type) {
+    case TYPE_INT:
+    case TYPE_OBJ:
+    case TYPE_ERR:
+    case TYPE_CATCH:
+    case TYPE_FINALLY:
+    case TYPE_STR:
+    case TYPE_FLOAT:
+    case TYPE_LIST:
+    case TYPE_MAP:
+    case TYPE_ANON:
+    case TYPE_CLEAR:
+    case TYPE_NONE:
+	break;
+    default:			/* iterators are resolved beforehand */
+	type = TYPE_CLEAR;
+	break;
+    }
+    o += (char) (type & TYPE_DB_MASK);
+
+    switch (type) {
+    case TYPE_INT:
+    case TYPE_OBJ:
+    case TYPE_CATCH:
+    case TYPE_FINALLY:
+	put_svarint(o, v.v.num);
+	break;
+    case TYPE_ERR:
+	put_varint(o, (uint64_t) v.v.err);
+	break;
+    case TYPE_STR:
+	{
+	    size_t len = strlen(v.v.str);
+
+	    put_varint(o, len);
+	    o.append(v.v.str, len);
+	}
+	break;
+    case TYPE_FLOAT:
+	{
+	    uint64_t bits;
+
+	    memcpy(&bits, v.v.fnum, sizeof(bits));
+	    for (int i = 0; i < 8; i++)
+		o += (char) (bits >> (8 * i));
+	}
+	break;
+    case TYPE_LIST:
+	put_varint(o, v.v.list[0].v.num);
+	for (int i = 1; i <= v.v.list[0].v.num; i++)
+	    bin_put(o, v.v.list[i], anon);
+	break;
+    case TYPE_MAP:
+	{
+	    bin_map_data d = { &o, &anon };
+
+	    put_varint(o, maplength(v));
+	    mapforeach(v, [](Var key, Var value, void *data, int) -> int {
+		    bin_map_data *d = (bin_map_data *) data;
+
+		    bin_put(*d->o, key, *d->anon);
+		    bin_put(*d->o, value, *d->anon);
+		    return 0;
+		}, &d);
+	}
+	break;
+    case TYPE_ANON:
+	put_svarint(o, anon(v));
+	break;
+    }
+}
+
 /* Binds the type code of V to column TYPE_COL and its value to the next
  * column.  Iterators have already been replaced by their current value,
  * and B.anon_refs holds the numbers of the anonymous objects V refers to.
@@ -672,12 +970,14 @@ SqliteDatabase::bind_value(Stmt& s, int type_col, Var v, Batch& b)
     case TYPE_MAP:
 	{
 	    double t0 = now_seconds();
-	    std::string json = json_encode_value(v, [&b](Var a) -> Objid {
+	    std::string enc(1, (char) BIN_V1);
+
+	    bin_put(enc, v, [&b](Var a) -> Objid {
 		    auto it = b.anon_refs.find(a.v.anon);
 		    return it == b.anon_refs.end() ? NOTHING : it->second;
 		});
 	    b.encode_seconds += now_seconds() - t0;
-	    s.bind_text(type_col + 1, json);
+	    s.bind_blob(type_col + 1, enc.data(), enc.size());
 	}
 	break;
     default:
@@ -706,26 +1006,6 @@ SqliteDatabase::run_batch(SqlConn& c, Batch& b)
 	ok = c.exec("DELETE FROM meta; DELETE FROM runtime;"
 		    " DELETE FROM objects; DELETE FROM propdefs;"
 		    " DELETE FROM verbs; DELETE FROM propvals;");
-
-    /* Stored references to anonymous objects that became invalid now
-     * mean an invalid object, which is how a full rewrite stores them.
-     */
-    for (sqlite3_int64 n : b.gone_anons) {
-	if (!ok)
-	    break;
-	std::string tag = "{\"anon\":" + std::to_string(n) + "}";
-	Stmt s(c, "UPDATE propvals SET value = CASE WHEN type = ?1 THEN -1"
-		  " ELSE replace(value, ?2, '{\"anon\":-1}') END"
-		  " WHERE (type = ?1 AND value = ?3)"
-		  " OR (type IN (?4, ?5) AND instr(value, ?2) > 0)");
-
-	s.bind_int(1, _TYPE_ANON);
-	s.bind_text(2, tag.c_str());
-	s.bind_int(3, n);
-	s.bind_int(4, _TYPE_LIST);
-	s.bind_int(5, _TYPE_MAP);
-	ok = s.done();
-    }
 
     if (ok && b.write_runtime) {
 	Stmt s(c, "INSERT OR REPLACE INTO runtime (id, pending_finalization,"

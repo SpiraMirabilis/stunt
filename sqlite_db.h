@@ -19,11 +19,14 @@
  * Property values (and values in general) use a hybrid encoding: `type' is
  * the type code of the text format, and `value' holds an INTEGER (int, obj,
  * err, anonymous object number or -1 for an invalid one), a REAL (float), a
- * BLOB (string, byte-exact) or NULL (clear); lists and maps are TEXT in the
- * tagged JSON of the JSONL format.
+ * BLOB (string, byte-exact) or NULL (clear); lists and maps are a BLOB in
+ * a compact binary format (or, if written by an older server, TEXT in the
+ * tagged JSON of the JSONL format).
  *
  * Anonymous objects get a persistent number the first time a value written
- * to the database refers to them, and are stored like other objects.
+ * to the database refers to them, and are stored like other objects.  Once
+ * one becomes invalid its row is deleted, but references to it keep its
+ * number; a number without a row loads as an invalid object.
  *
  * Changes are written incrementally.  The change hooks of FlatFileDatabase
  * record which parts of which objects changed.  At most once per commit
@@ -172,8 +175,6 @@ struct Batch {
 
     /* What to write, in this order. */
     bool full = false;			/* first delete everything */
-    std::vector<sqlite3_int64> gone_anons; /* numbers of anonymous objects
-					 * that became invalid */
     bool write_runtime = false;
     std::string runtime[3];
     std::vector<Delete> deletes;
@@ -264,6 +265,10 @@ private:
     bool check_schema(void);
     sqlite3_int64 meta_int(const char *key, sqlite3_int64 dflt);
     Var column_value(Stmt& s, int type_col);
+    bool bin_get(const unsigned char *&p, const unsigned char *end, Var *out,
+		 int depth);
+    bool bin_decode_value(const std::string& blob, Var *out);
+    static const char *const codec_name;
     bool read_object(Object *o, sqlite3_int64 rowid,
 		     std::vector<PendingPropval>& pending);
     bool load_db(void);
@@ -291,6 +296,8 @@ private:
 
     /* Anonymous objects. */
     std::unordered_map<Object *, sqlite3_int64> anon_numbers;
+    std::unordered_set<Object *> anon_retired;	/* numbered, but invalid
+					 * and no longer stored */
     sqlite3_int64 next_anon = 1;
     bool sqlite_io = false;		/* reading or writing the database,
 					 * as opposed to a text dump */

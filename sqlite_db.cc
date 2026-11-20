@@ -309,13 +309,13 @@ SqliteDatabase::build_batch(bool full, bool audit)
 		snapshot_object(*b, objects[oid], oid, CH_ALL, nullptr, nullptr);
     } else {
 	/* Anonymous objects that have become invalid (by being recycled,
-	 * or by changes to their ancestors) are no longer stored.
+	 * or by changes to their ancestors) are no longer stored.  They keep
+	 * their numbers (see anon_ref_id()), and a reference to a number
+	 * without a row loads as an invalid object.
 	 */
 	for (auto& a : anon_numbers)
-	    if (!anon_still_valid(a.first)) {
+	    if (!anon_retired.count(a.first) && !anon_still_valid(a.first))
 		b->gone.push_back(a.first);
-		b->gone_anons.push_back(a.second);
-	    }
 
 	/* Changing an object's propdefs (renaming one, in particular)
 	 * changes the keys of its descendants' property values.
@@ -351,8 +351,8 @@ SqliteDatabase::build_batch(bool full, bool audit)
 	for (Object *o : b->gone)
 	    work.erase(o);
 	b->deleted.swap(deleted_rows);
-	for (sqlite3_int64 n : b->gone_anons)
-	    b->deleted.insert(-n);
+	for (Object *o : b->gone)
+	    b->deleted.insert(-anon_numbers[o]);
 
 	b->write_runtime = !runtime_written
 			   || b->runtime[0] != last_runtime[0]
@@ -367,8 +367,10 @@ SqliteDatabase::build_batch(bool full, bool audit)
 	    Dirty& d = w.second;
 	    sqlite3_int64 rowid = rowid_of(o);
 
-	    if (o->id == NOTHING && rowid == 0)
-		continue;	/* an anonymous object not (yet) stored */
+	    if (o->id == NOTHING
+		&& (rowid == 0 || anon_retired.count(o) || !anon_still_valid(o)))
+		continue;	/* an anonymous object not (yet, or no longer)
+				 * stored */
 	    snapshot_object(*b, o, rowid, d.parts, &d.slots, &d.verbs);
 	    b->work_parts[o] = d.parts;
 	    b->work_slots[o] = std::move(d.slots);
@@ -401,7 +403,7 @@ SqliteDatabase::build_batch(bool full, bool audit)
 	    {"next_anon", next_anon},
 	};
 	b->meta_text = {
-	    {"codec", "json-1"},
+	    {"codec", codec_name},
 	    {"users", json_encode_value(all_users_list)},
 	};
     }
@@ -413,7 +415,7 @@ SqliteDatabase::build_batch(bool full, bool audit)
 
     if (!full && b->deletes.empty() && b->objs.empty() && b->verbs.empty()
 	&& b->propdefs.empty() && b->propvals.empty() && !b->write_runtime
-	&& !b->write_meta && b->gone_anons.empty()) {
+	&& !b->write_meta && b->gone.empty()) {
 	release_batch(b);
 	return nullptr;
     }
@@ -451,7 +453,7 @@ SqliteDatabase::finish_batch(Batch *b)
     if (ok) {
 	for (Object *o : b->gone)
 	    if (o)
-		anon_numbers.erase(o);
+		anon_retired.insert(o);
 	if (b->write_runtime) {
 	    for (int i = 0; i < 3; i++)
 		last_runtime[i] = b->runtime[i];
@@ -809,14 +811,20 @@ SqliteDatabase::anon_ref_id(Var v)
     if (!sqlite_io)
 	return FlatFileDatabase::anon_ref_id(v);
     Object *o = v.v.anon;
-
-    if (!anon_still_valid(o))
-	return NOTHING;
-
     auto it = anon_numbers.find(o);
     sqlite3_int64 n;
 
-    if (it == anon_numbers.end()) {
+    /* Once an object has a number, references to it keep it even after
+     * it becomes invalid (and its row is deleted), so that stored values
+     * never have to be rewritten.
+     */
+    if (it != anon_numbers.end()) {
+	n = it->second;
+	if (!full_pass || anon_retired.count(o) || !anon_still_valid(o))
+	    return (Objid) n;	/* already stored, or never again */
+    } else {
+	if (!anon_still_valid(o))
+	    return NOTHING;
 	if (audit_pass) {
 	    errlog("SQLITE: AUDIT: a stored value refers to an anonymous "
 		   "object that was never stored\n");
@@ -825,10 +833,6 @@ SqliteDatabase::anon_ref_id(Var v)
 	}
 	n = next_anon++;
 	anon_numbers[o] = n;
-    } else {
-	n = it->second;
-	if (!full_pass)
-	    return (Objid) n;	/* already stored */
     }
     if (anon_queued.insert(o).second)
 	anon_queue.push_back(o);
@@ -874,10 +878,11 @@ SqliteDatabase::free_anonymous_object(AnonObject *obj)
     auto it = anon_numbers.find(obj);
 
     if (it != anon_numbers.end()) {
-	if (tracking)
+	if (tracking && !anon_retired.count(obj))
 	    deleted_rows.insert(-it->second);
 	anon_numbers.erase(it);
     }
+    anon_retired.erase(obj);
     dirty.erase(obj);
     forget_in_flight(obj);
     if (anon_queued.erase(obj)) {
