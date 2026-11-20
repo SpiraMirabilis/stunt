@@ -569,7 +569,7 @@ Var
 get_system_property(const char *name)
 {
     Var value;
-    db_prop_handle h;
+    std::optional<PropRef> h;
 
     if (!db->valid(SYSTEM_OBJECT)) {
 	value.type = TYPE_ERR;
@@ -577,10 +577,10 @@ get_system_property(const char *name)
 	return value;
     }
     h = db->find_property(Var::new_obj(SYSTEM_OBJECT), name, &value);
-    if (!h.ptr) {
+    if (!h.has_value()) {
 	value.type = TYPE_ERR;
 	value.v.err = E_PROPNF;
-    } else if (!db->is_property_built_in(h))	/* make two cases the same */
+    } else if (!h->built_in)	/* make two cases the same */
 	value = var_ref(value);
     return value;
 }

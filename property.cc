@@ -66,7 +66,7 @@ bf_prop_info(Var arglist, Byte next, void *vdata, Objid progr)
 {				/* (object, prop-name) */
     Var obj = arglist.v.list[1];
     const char *pname = arglist.v.list[2].v.str;
-    db_prop_handle h;
+    std::optional<PropRef> h;
     Var r;
     unsigned flags;
     char perms[4], *s;
@@ -82,17 +82,17 @@ bf_prop_info(Var arglist, Byte next, void *vdata, Objid progr)
     h = db->find_property(obj, pname, 0);
     free_var(arglist);
 
-    if (!h.ptr || db->is_property_built_in(h))
+    if (!h.has_value() || h->built_in)
 	return make_error_pack(E_PROPNF);
-    else if (!db->property_allows(h, progr, PF_READ))
+    else if (!db->property_allows(*h, progr, PF_READ))
 	return make_error_pack(E_PERM);
 
     r = new_list(2);
     r.v.list[1].type = TYPE_OBJ;
-    r.v.list[1].v.obj = db->property_owner(h);
+    r.v.list[1].v.obj = db->property_owner(*h);
     r.v.list[2].type = TYPE_STR;
     s = perms;
-    flags = db->property_flags(h);
+    flags = db->property_flags(*h);
     if (flags & PF_READ)
 	*s++ = 'r';
     if (flags & PF_WRITE)
@@ -155,7 +155,7 @@ set_prop_info(Var obj, const char *pname, Var info, Objid progr)
     unsigned new_flags;
     const char *new_name;
     enum error e;
-    db_prop_handle h;
+    std::optional<PropRef> h;
 
     if (!obj.is_object())
 	e = E_TYPE;
@@ -169,10 +169,10 @@ set_prop_info(Var obj, const char *pname, Var info, Objid progr)
 
     h = db->find_property(obj, pname, 0);
 
-    if (!h.ptr || db->is_property_built_in(h))
+    if (!h.has_value() || h->built_in)
 	return E_PROPNF;
-    else if (!db->property_allows(h, progr, PF_WRITE)
-	     || (!db->is_wizard(progr) && db->property_owner(h) != new_owner))
+    else if (!db->property_allows(*h, progr, PF_WRITE)
+	     || (!db->is_wizard(progr) && db->property_owner(*h) != new_owner))
 	return E_PERM;
 
     if (new_name) {
@@ -181,8 +181,8 @@ set_prop_info(Var obj, const char *pname, Var info, Objid progr)
 
 	h = db->find_property(obj, new_name, 0);
     }
-    db->set_property_owner(h, new_owner);
-    db->set_property_flags(h, new_flags);
+    db->set_property_owner(*h, new_owner);
+    db->set_property_flags(*h, new_flags);
 
     return E_NONE;
 }
@@ -264,7 +264,7 @@ bf_clear_prop(Var arglist, Byte next, void *vdata, Objid progr)
 {				/* (object, prop-name) */
     Var obj = arglist.v.list[1];
     const char *pname = arglist.v.list[2].v.str;
-    db_prop_handle h;
+    std::optional<PropRef> h;
     Var value;
     enum error e;
 
@@ -274,15 +274,15 @@ bf_clear_prop(Var arglist, Byte next, void *vdata, Objid progr)
 	e = E_INVARG;
     else {
 	h = db->find_property(obj, pname, 0);
-	if (!h.ptr)
+	if (!h.has_value())
 	    e = E_PROPNF;
-	else if (db->is_property_built_in(h) || !db->property_allows(h, progr, PF_WRITE))
+	else if (h->built_in || !db->property_allows(*h, progr, PF_WRITE))
 	    e = E_PERM;
-	else if (db->is_property_defined_on(h, obj))
+	else if (db->is_property_defined_on(*h, obj))
 	    e = E_INVARG;
 	else {
 	    value.type = TYPE_CLEAR;
-	    db->set_property_value(h, value);
+	    db->set_property_value(*h, value);
 	    e = E_NONE;
 	}
     }
@@ -300,7 +300,7 @@ bf_is_clear_prop(Var arglist, Byte next, void *vdata, Objid progr)
 {				/* (object, prop-name) */
     Var obj = arglist.v.list[1];
     const char *pname = arglist.v.list[2].v.str;
-    db_prop_handle h;
+    std::optional<PropRef> h;
     Var r;
     enum error e;
 
@@ -310,13 +310,13 @@ bf_is_clear_prop(Var arglist, Byte next, void *vdata, Objid progr)
 	e = E_INVARG;
     else {
 	h = db->find_property(obj, pname, 0);
-	if (!h.ptr)
+	if (!h.has_value())
 	    e = E_PROPNF;
-	else if (!db->is_property_built_in(h) && !db->property_allows(h, progr, PF_READ))
+	else if (!h->built_in && !db->property_allows(*h, progr, PF_READ))
 	    e = E_PERM;
 	else {
 	    r.type = TYPE_INT;
-	    r.v.num = (!db->is_property_built_in(h) && db->property_value(h).type == TYPE_CLEAR);
+	    r.v.num = (!h->built_in && db->property_value(*h).type == TYPE_CLEAR);
 	    e = E_NONE;
 	}
     }

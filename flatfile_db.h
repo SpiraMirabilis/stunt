@@ -43,7 +43,6 @@ struct Verbdef {
     Objid owner;
     short perms;
     short prep;
-    Verbdef *next;
 };
 
 typedef struct Proplist Proplist;
@@ -82,7 +81,8 @@ typedef struct Object {
     Pval *propval;
     unsigned int nval;
 
-    Verbdef *verbdefs;
+    Verbdef *verbdefs;		/* array of `nverbdefs' verbs, in order */
+    int nverbdefs;
     Proplist propdefs;
 
     /* The nonce marks changes to the propval layout caused by changes
@@ -112,6 +112,7 @@ typedef struct Object4 {
     const char *name;
     int flags;
     Verbdef *verbdefs;
+    int nverbdefs;
     Proplist propdefs;
     Pval *propval;
 } Object4;
@@ -173,36 +174,34 @@ public:
     int count_propdefs(Var obj) override;
     int for_all_propdefs(Var obj, int (*func) (void *, const char *), void *data) override;
     int for_all_propvals(Var obj, int (*func) (void *, Var), void *data) override;
-    db_prop_handle find_property(Var obj, const char *name, Var *value) override;
-    Var property_value(db_prop_handle h) override;
-    void set_property_value(db_prop_handle h, Var value) override;
-    Objid property_owner(db_prop_handle h) override;
-    void set_property_owner(db_prop_handle h, Objid oid) override;
-    unsigned property_flags(db_prop_handle h) override;
-    void set_property_flags(db_prop_handle h, unsigned flags) override;
-    int property_allows(db_prop_handle h, Objid progr, db_prop_flag flag) override;
-    int is_property_defined_on(db_prop_handle h, Var obj) override;
-    int is_property_built_in(db_prop_handle h) override;
+    std::optional<PropRef> find_property(Var obj, const char *name, Var *value) override;
+    Var property_value(const PropRef& h) override;
+    void set_property_value(const PropRef& h, Var value) override;
+    Objid property_owner(const PropRef& h) override;
+    void set_property_owner(const PropRef& h, Objid oid) override;
+    unsigned property_flags(const PropRef& h) override;
+    void set_property_flags(const PropRef& h, unsigned flags) override;
+    int property_allows(const PropRef& h, Objid progr, db_prop_flag flag) override;
+    int is_property_defined_on(const PropRef& h, Var obj) override;
     int add_verb(Var obj, const char *vnames, Objid owner, unsigned flags, db_arg_spec dobj, db_prep_spec prep, db_arg_spec iobj) override;
     int count_verbs(Var obj) override;
     int for_all_verbs(Var obj, int (*func) (void *data, const char *vname), void *data) override;
-    db_verb_handle find_command_verb(Objid oid, const char *verb, db_arg_spec dobj, unsigned prep, db_arg_spec iobj) override;
-    db_verb_handle find_callable_verb(Var recv, const char *verb) override;
-    db_verb_handle find_defined_verb(Var obj, const char *vname, int allow_numbers) override;
-    db_verb_handle find_indexed_verb(Var obj, unsigned index) override;
-    Var verb_definer(db_verb_handle vh) override;
-    const char *verb_names(db_verb_handle vh) override;
-    void set_verb_names(db_verb_handle vh, const char *names) override;
-    Objid verb_owner(db_verb_handle vh) override;
-    void set_verb_owner(db_verb_handle vh, Objid owner) override;
-    unsigned verb_flags(db_verb_handle vh) override;
-    void set_verb_flags(db_verb_handle vh, unsigned flags) override;
-    Program *verb_program(db_verb_handle vh) override;
-    void set_verb_program(db_verb_handle vh, Program * program) override;
-    void verb_arg_specs(db_verb_handle vh, db_arg_spec * dobj, db_prep_spec * prep, db_arg_spec * iobj) override;
-    void set_verb_arg_specs(db_verb_handle vh, db_arg_spec dobj, db_prep_spec prep, db_arg_spec iobj) override;
-    int verb_allows(db_verb_handle h, Objid progr, db_verb_flag flag) override;
-    void delete_verb(db_verb_handle vh) override;
+    std::optional<VerbRef> find_command_verb(Objid oid, const char *verb, db_arg_spec dobj, unsigned prep, db_arg_spec iobj) override;
+    std::optional<VerbRef> find_callable_verb(Var recv, const char *verb) override;
+    std::optional<VerbRef> find_defined_verb(Var obj, const char *vname, int allow_numbers) override;
+    std::optional<VerbRef> find_indexed_verb(Var obj, unsigned index) override;
+    const char *verb_names(const VerbRef& vr) override;
+    void set_verb_names(const VerbRef& vr, const char *names) override;
+    Objid verb_owner(const VerbRef& vr) override;
+    void set_verb_owner(const VerbRef& vr, Objid owner) override;
+    unsigned verb_flags(const VerbRef& vr) override;
+    void set_verb_flags(const VerbRef& vr, unsigned flags) override;
+    Program *verb_program(const VerbRef& vr) override;
+    void set_verb_program(const VerbRef& vr, Program * program) override;
+    void verb_arg_specs(const VerbRef& vr, db_arg_spec * dobj, db_prep_spec * prep, db_arg_spec * iobj) override;
+    void set_verb_arg_specs(const VerbRef& vr, db_arg_spec dobj, db_prep_spec prep, db_arg_spec iobj) override;
+    int verb_allows(const VerbRef& vr, Objid progr, db_verb_flag flag) override;
+    void delete_verb(const VerbRef& vr) override;
 
     Var read_anonymous(DbReader& reader) override;
     void write_anonymous(DbWriter& writer, Var v) override;
@@ -217,23 +216,21 @@ private:
     FlatFileDatabase(const FlatFileDatabase&);
     FlatFileDatabase& operator=(const FlatFileDatabase&);
 
-    /* Non-null db_verb_handles point to these. */
-    struct handle {
-	Object *definer;
-	Verbdef *verbdef;
-    };
-
+    /* A verb cache entry.  The cache is flushed whenever anything
+     * changes that could affect lookup, so raw pointers are safe here.
+     */
     struct vc_entry {
 	unsigned int hash;
-	Object *object;
+	Object *object;		/* first parent with verbs */
 	char *verbname;
-	handle h;
+	Object *definer;	/* null and */
+	int index;		/* -1 for a negative entry */
 	vc_entry *next;
     };
 
     struct verbdef_definer_data {
 	Object *o;
-	Verbdef *v;
+	int index;		/* -1 if not found */
     };
 
     enum Dump_Reason {
@@ -242,6 +239,7 @@ private:
 
     /* objects (flatfile_db_objects.cc) */
     Object *priv_find_object(Objid oid);
+    Var object_var(Object *o);
     void extend(unsigned int new_objects);
     void ensure_new_object(void);
     void priv_assign_nonce(Object *o);
@@ -289,15 +287,20 @@ private:
     void remove_prop2(Var obj, int pos);
     void remove_prop(Objid oid, int pos);
     void remove_prop_recursively(Objid root, int prop_pos);
-    void get_bi_value(db_prop_handle h, Var * value);
+    void get_bi_value(Object *o, enum bi_prop built_in, Var * value);
+    Pval *pval_of(const PropRef& r, const char *who);
     int priv_check_properties_for_chparent(Var obj, Var parents, Var anon_kids);
     void priv_fix_properties_after_chparent(Var obj, Var old_ancestors, Var new_ancestors, Var anon_kids);
 
     /* verbs and verb cache (flatfile_db_verbs.cc) */
-    Verbdef *find_verbdef_by_name(Object * o, const char *vname, int check_x_bit);
+    int find_verbdef_by_name(Object * o, const char *vname, int check_x_bit);
+    VerbRef make_verb_ref(Object *o, int index);
+    Verbdef *verbdef_of(const VerbRef& r, const char *who);
+    void panic_verb_ref(const char *who);
+    void priv_free_verbdefs(Object *o);
     void priv_affected_callable_verb_lookup(void);
     void make_vc_table(int size);
-    struct verbdef_definer_data find_callable_verbdef(Object *start, const char *verb);
+    verbdef_definer_data find_callable_verbdef(Object *start, const char *verb);
 
     /* loading and dumping (flatfile_db_dump.cc) */
     void dbv4_ensure_new_object(void);

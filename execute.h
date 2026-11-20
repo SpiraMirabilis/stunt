@@ -100,9 +100,9 @@ enum outcome {
 extern enum outcome do_forked_task(Program * prog, Var * rt_env,
 				   activation a, int f_id);
 extern enum outcome do_input_task(Objid user, Parsed_Command * pc,
-				  Objid recv, db_verb_handle vh);
+				  Objid recv, const VerbRef& vh);
 extern enum outcome do_server_verb_task(Var _this, const char *verb,
-					Var args, db_verb_handle h,
+					Var args, const VerbRef& h,
 					Objid player, const char *argstr,
 					Var * result, int do_db_tracebacks);
 extern enum outcome do_server_program_task(Var _this, const char *verb,

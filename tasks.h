@@ -106,9 +106,9 @@ class DbWriter;
 extern void write_task_queue(DbWriter&);
 extern int read_task_queue(DbReader&);
 
-extern db_verb_handle find_verb_for_programming(Objid player,
-						const char *verbref,
-						const char **message,
-						const char **vname);
+extern std::optional<VerbRef> find_verb_for_programming(Objid player,
+							 const char *verbref,
+							 const char **message,
+							 const char **vname);
 
 #endif				/* !Tasks_H */

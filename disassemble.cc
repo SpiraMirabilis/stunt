@@ -459,7 +459,7 @@ bf_disassemble(Var arglist, Byte next, void *vdata, Objid progr)
 {
     Var obj = arglist.v.list[1];
     Var desc = arglist.v.list[2];
-    db_verb_handle h;
+    std::optional<VerbRef> h;
     struct data data;
     Var r;
     int i;
@@ -476,14 +476,14 @@ bf_disassemble(Var arglist, Byte next, void *vdata, Objid progr)
     h = find_described_verb(obj, desc);
     free_var(arglist);
 
-    if (!h.ptr)
+    if (!h.has_value())
 	return make_error_pack(E_VERBNF);
-    if (!db->verb_allows(h, progr, VF_READ))
+    if (!db->verb_allows(*h, progr, VF_READ))
 	return make_error_pack(E_PERM);
 
     data.lines = 0;
     data.used = data.max = 0;
-    disassemble(db->verb_program(h), add_line, &data);
+    disassemble(db->verb_program(*h), add_line, &data);
     r = new_list(data.used);
     for (i = 1; i <= data.used; i++) {
 	r.v.list[i].type = TYPE_STR;

@@ -20,6 +20,8 @@
 
 #include <stdbool.h>
 
+#include <optional>
+
 #include "config.h"
 #include "preps.h"
 #include "program.h"
@@ -119,14 +121,23 @@ enum bi_prop {
 #undef _BP_DO
 };
 
-/* Use the accessors `db_is_property_built_in' and `db_is_property_defined_on'
- * to read the fields `built_in' and `definer'.
+/* A reference to a property, as found by Database::find_property().
+ *
+ * References are plain values and hold no pointers into the database or
+ * reference counts.  They are volatile: a reference is only guaranteed to
+ * remain usable until the next call that modifies the database (other than
+ * through the property accessors that take a `PropRef').
  */
-typedef struct {
-    enum bi_prop built_in;	/* true iff property is a built-in one */
-    void *definer;		/* null iff property is a built-in one */
-    void *ptr;			/* null iff property not found */
-} db_prop_handle;
+struct PropRef {
+    enum bi_prop built_in;	/* BP_NONE unless a built-in property */
+    Var target;			/* the object the property was looked up on
+				 * (not reference-counted) */
+    Var definer;		/* the object defining the property, or
+				 * #-1 for built-in properties (not
+				 * reference-counted) */
+    int slot;			/* backend-specific position of the value;
+				 * -1 for built-in properties */
+};
 
 
 
@@ -141,9 +152,17 @@ typedef enum {
     ASPEC_NONE, ASPEC_ANY, ASPEC_THIS
 } db_arg_spec;
 
-typedef struct {
-    void *ptr;
-} db_verb_handle;
+/* A reference to a verb, as found by one of the Database::find_*_verb()
+ * methods.  Like PropRef, a VerbRef holds no pointers or reference counts
+ * and is only guaranteed to remain usable until the next call that
+ * modifies the database (other than through the verb accessors).
+ */
+struct VerbRef {
+    Var definer;		/* the object on which the verb is defined
+				 * (not reference-counted) */
+    int index;			/* zero-based position of the verb among
+				 * DEFINER's verbs */
+};
 
 
 /*****************************************************************************
@@ -450,9 +469,9 @@ public:
 				 * references are to be persistent.
 				 */
 
-    virtual db_prop_handle find_property(Var obj, const char *name,
-    				       Var * value) = 0;
-				/* Returns a handle on the named property of
+    virtual std::optional<PropRef> find_property(Var obj, const char *name,
+						 Var * value) = 0;
+				/* Returns a reference to the named property of
 				 * the given object.  If `value' is non-null,
 				 * then the value of the named property (after
 				 * skipping over any `clear' slots up the
@@ -464,22 +483,17 @@ public:
 				 * properties have freshly generated values, so
 				 * the caller should free_var() the value in
 				 * the built-in case if it is *not* to be
-				 * persistent.  The `ptr' in the result of this
-				 * function will be null iff there is no such
-				 * property on the object.  The `built_in'
-				 * field in the result is true iff the named
-				 * property is one built into all objects, in
-				 * which case it specifies which such property
-				 * it is.  The returned handle is very
-				 * volatile; only the routines declared
-				 * immediately below as taking a
-				 * `db_prop_handle' argument are guaranteed to
-				 * leave the handle intact.
+				 * persistent.  The result is empty iff there
+				 * is no such property on the object.  The
+				 * `built_in' field in the result is not
+				 * BP_NONE iff the named property is one built
+				 * into all objects, in which case it specifies
+				 * which such property it is.
 				 */
 
-    virtual Var property_value(db_prop_handle) = 0;
+    virtual Var property_value(const PropRef&) = 0;
 
-    virtual void set_property_value(db_prop_handle, Var) = 0;
+    virtual void set_property_value(const PropRef&, Var) = 0;
 				/* For non-built-in properties, these functions
 				 * do not change the reference count of the
 				 * value they accept/return, so the caller
@@ -493,16 +507,16 @@ public:
 				 * illegal value for a built-in property.
 				 */
 
-    virtual Objid property_owner(db_prop_handle) = 0;
+    virtual Objid property_owner(const PropRef&) = 0;
 
-    virtual void set_property_owner(db_prop_handle, Objid) = 0;
+    virtual void set_property_owner(const PropRef&, Objid) = 0;
 				/* These functions may not be called for
 				 * built-in properties.
 				 */
 
-    virtual unsigned property_flags(db_prop_handle) = 0;
+    virtual unsigned property_flags(const PropRef&) = 0;
 
-    virtual void set_property_flags(db_prop_handle, unsigned) = 0;
+    virtual void set_property_flags(const PropRef&, unsigned) = 0;
 				/* The property flags are the result of ORing
 				 * together zero or more elements of
 				 * `db_prop_flag', defined above.  These
@@ -510,7 +524,7 @@ public:
 				 * properties.
 				 */
 
-    virtual int property_allows(db_prop_handle, Objid,
+    virtual int property_allows(const PropRef&, Objid,
     			      db_prop_flag) = 0;
 				/* Returns true iff either the property has the
 				 * flag or the object either is a wizard or
@@ -521,17 +535,13 @@ public:
 				 * properties.
 				 */
 
-    virtual int is_property_defined_on(db_prop_handle, Var) = 0;
+    virtual int is_property_defined_on(const PropRef&, Var) = 0;
 				/* Returns true iff the property is defined on
 				 * the specified object.  The object value must
 				 * be either an object number or an anonymous
 				 * object.
 				 */
 
-    virtual int is_property_built_in(db_prop_handle) = 0;
-				/* Returns true iff the property is a built-in
-				 * property.
-				 */
 
     /**** verbs ****/
     virtual int  add_verb(Var obj, const char *vnames,
@@ -556,104 +566,87 @@ public:
 				 * if the references are to be persistent.
 				 */
 
-    virtual db_verb_handle find_command_verb(Objid oid, const char *verb,
-    					 db_arg_spec dobj, unsigned prep,
-    					   db_arg_spec iobj) = 0;
-				/* Returns a handle on the first matching
+    virtual std::optional<VerbRef> find_command_verb(Objid oid,
+						      const char *verb,
+						      db_arg_spec dobj,
+						      unsigned prep,
+						      db_arg_spec iobj) = 0;
+				/* Returns a reference to the first matching
 				 * verb found defined on OID or one of its
 				 * ancestors.  A matching verb has a name
 				 * matching VERB, a dobj spec equal either to
 				 * ASPEC_ANY or DOBJ, a prep spec equal either
 				 * to PREP_ANY or PREP, and an iobj spec equal
-				 * either to ASPEC_ANY or IOBJ.  The `ptr' in
-				 * the result is null iff there is no such
-				 * verb.  The returned handle is very volatile;
-				 * only the routines declared below as taking a
-				 * `db_verb_handle' argument are guaranteed to
-				 * leave the handle intact.
+				 * either to ASPEC_ANY or IOBJ.  The result is
+				 * empty iff there is no such verb.
 				 */
 
-    virtual db_verb_handle find_callable_verb(Var recv, const char *verb) = 0;
-				/* Returns a handle on the first verb found
+    virtual std::optional<VerbRef> find_callable_verb(Var recv,
+						       const char *verb) = 0;
+				/* Returns a reference to the first verb found
 				 * defined on OID or one of its ancestors with
 				 * a name matching VERB (and, for now, the
-				 * VF_EXEC flag set).  The `ptr' in the result
-				 * is null iff there is no such verb.  The
-				 * returned handle is very volatile; only the
-				 * routines declared below as taking a
-				 * `db_verb_handle' argument are guaranteed to
-				 * leave the handle intact.
+				 * VF_EXEC flag set).  The result is empty iff
+				 * there is no such verb.
 				 */
 
-    virtual db_verb_handle find_defined_verb(Var obj, const char *verb,
-    					   int allow_numbers) = 0;
-				/* Returns a handle on the first verb found
+    virtual std::optional<VerbRef> find_defined_verb(Var obj,
+						      const char *verb,
+						      int allow_numbers) = 0;
+				/* Returns a reference to the first verb found
 				 * defined on OBJ with a name matching VERB
 				 * (or, if ALLOW_NUMBERS is true and VERB has
 				 * the form of a decimal natural number, the
 				 * zero-based VERB'th verb defined on OBJ,
-				 * whichever comes first).  The `ptr' in the
-				 * result is null iff there is no such verb.
-				 * The returned handle is very volatile; only
-				 * the routines declared below as taking a
-				 * `db_verb_handle' argument are guaranteed to
-				 * leave the handle intact.
+				 * whichever comes first).  The result is
+				 * empty iff there is no such verb.
 				 */
 
-    virtual db_verb_handle find_indexed_verb(Var obj, unsigned index) = 0;
-				/* Returns a handle on the 1-based INDEX'th
-				 * verb defined on OBJ.  The `ptr' in the
-				 * result is null iff there is no such verb.
-				 * The returned handle is very volatile; only
-				 * the routines declared below as taking a
-				 * `db_verb_handle' argument are guaranteed to
-				 * leave the handle intact.
+    virtual std::optional<VerbRef> find_indexed_verb(Var obj,
+						      unsigned index) = 0;
+				/* Returns a reference to the 1-based INDEX'th
+				 * verb defined on OBJ.  The result is empty
+				 * iff there is no such verb.
 				 */
 
-    virtual Var verb_definer(db_verb_handle) = 0;
-				/* Returns the object on which the given verb
-				 * is defined.  The caller must var_ref(),
-				 * var_dup() the value if it is to be
-				 * persistent.
-				 */
 
-    virtual const char *verb_names(db_verb_handle) = 0;
+    virtual const char *verb_names(const VerbRef&) = 0;
 
-    virtual void set_verb_names(db_verb_handle, const char *) = 0;
+    virtual void set_verb_names(const VerbRef&, const char *) = 0;
 				/* These functions do not change the reference
 				 * count of the string they accept/return.
 				 * Thus, the caller should str_ref() it if it
 				 * is to be persistent.
 				 */
 
-    virtual Objid verb_owner(db_verb_handle) = 0;
+    virtual Objid verb_owner(const VerbRef&) = 0;
 
-    virtual void set_verb_owner(db_verb_handle, Objid) = 0;
+    virtual void set_verb_owner(const VerbRef&, Objid) = 0;
 
-    virtual unsigned verb_flags(db_verb_handle) = 0;
+    virtual unsigned verb_flags(const VerbRef&) = 0;
 
-    virtual void set_verb_flags(db_verb_handle, unsigned) = 0;
+    virtual void set_verb_flags(const VerbRef&, unsigned) = 0;
 
-    virtual Program *verb_program(db_verb_handle) = 0;
+    virtual Program *verb_program(const VerbRef&) = 0;
 
-    virtual void set_verb_program(db_verb_handle, Program *) = 0;
+    virtual void set_verb_program(const VerbRef&, Program *) = 0;
 				/* These functions do not change the reference
 				 * count of the program they accept/return.
 				 * Thus, the caller should program_ref() it if
 				 * it is to be persistent.
 				 */
 
-    virtual void verb_arg_specs(db_verb_handle h,
+    virtual void verb_arg_specs(const VerbRef& h,
     			      db_arg_spec * dobj,
     			      db_prep_spec * prep,
     			      db_arg_spec * iobj) = 0;
 
-    virtual void set_verb_arg_specs(db_verb_handle h,
+    virtual void set_verb_arg_specs(const VerbRef& h,
     				  db_arg_spec dobj,
     				  db_prep_spec prep,
     				  db_arg_spec iobj) = 0;
 
-    virtual int verb_allows(db_verb_handle, Objid, db_verb_flag) = 0;
+    virtual int verb_allows(const VerbRef&, Objid, db_verb_flag) = 0;
 				/* Returns true iff either the verb has the
 				 * flag or the object either is a wizard or
 				 * owns the verb; that is, iff the object's
@@ -661,10 +654,11 @@ public:
 				 * the indicated operation on the verb.
 				 */
 
-    virtual void delete_verb(db_verb_handle) = 0;
+    virtual void delete_verb(const VerbRef&) = 0;
 				/* Deletes the given verb entirely.  This
-				 * db_verb_handle may not be used again after
-				 * this call returns.
+				 * reference (and any other reference to a verb
+				 * on the same object) may not be used again
+				 * after this call returns.
 				 */
 
     /**** serialization of anonymous objects ****/

@@ -432,12 +432,12 @@ int
 get_server_option(Objid oid, const char *name, Var * r)
 {
     if (((db->valid(oid) &&
-	  db->find_property(Var::new_obj(oid), "server_options", r).ptr)
+	  db->find_property(Var::new_obj(oid), "server_options", r).has_value())
 	 || (db->valid(SYSTEM_OBJECT) &&
-	     db->find_property(Var::new_obj(SYSTEM_OBJECT), "server_options", r).ptr))
+	     db->find_property(Var::new_obj(SYSTEM_OBJECT), "server_options", r).has_value()))
 	&& r->type == TYPE_OBJ
 	&& db->valid(r->v.obj)
-	&& db->find_property(*r, name, r).ptr)
+	&& db->find_property(*r, name, r).has_value())
 	return 1;
 
     return 0;
@@ -963,13 +963,13 @@ emergency_mode()
 		 || !mystrcasecmp(command, ".program"))
 		&& nargs == 1) {
 		const char *verbref = words.v.list[2].v.str;
-		db_verb_handle h;
+		std::optional<VerbRef> h;
 		const char *message, *vname;
 
 		h = find_verb_for_programming(wizard, verbref,
 					      &message, &vname);
 		printf("%s\n", message);
-		if (h.ptr) {
+		if (h.has_value()) {
 		    Var code, str, errors;
 		    const char *line;
 		    Program *program;
@@ -984,7 +984,7 @@ emergency_mode()
 
 		    program = parse_list_as_program(code, &errors);
 		    if (program) {
-			db->set_verb_program(h, program);
+			db->set_verb_program(*h, program);
 			printf("Verb programmed.\n");
 		    } else {
 			int i;
@@ -1001,25 +1001,25 @@ emergency_mode()
 		}
 	    } else if (!mystrcasecmp(command, "list") && nargs == 1) {
 		const char *verbref = words.v.list[2].v.str;
-		db_verb_handle h;
+		std::optional<VerbRef> h;
 		const char *message, *vname;
 
 		h = find_verb_for_programming(wizard, verbref,
 					      &message, &vname);
-		if (h.ptr)
-		    unparse_to_file(stdout, db->verb_program(h), 0, 1,
+		if (h.has_value())
+		    unparse_to_file(stdout, db->verb_program(*h), 0, 1,
 				    MAIN_VECTOR);
 		else
 		    printf("%s\n", message);
 	    } else if (!mystrcasecmp(command, "disassemble") && nargs == 1) {
 		const char *verbref = words.v.list[2].v.str;
-		db_verb_handle h;
+		std::optional<VerbRef> h;
 		const char *message, *vname;
 
 		h = find_verb_for_programming(wizard, verbref,
 					      &message, &vname);
-		if (h.ptr)
-		    disassemble_to_file(stdout, db->verb_program(h));
+		if (h.has_value())
+		    disassemble_to_file(stdout, db->verb_program(*h));
 		else
 		    printf("%s\n", message);
 	    } else if (!mystrcasecmp(command, "abort") && nargs == 0) {

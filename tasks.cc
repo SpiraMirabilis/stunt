@@ -619,7 +619,7 @@ new_task_id(void)
 static void
 start_programming(tqueue * tq, char *argstr)
 {
-    db_verb_handle h;
+    std::optional<VerbRef> h;
     const char *message, *vname;
 
     /* `find_verb_for_programming' only finds verbs on permanent
@@ -630,9 +630,9 @@ start_programming(tqueue * tq, char *argstr)
     h = find_verb_for_programming(tq->player, argstr, &message, &vname);
     notify(tq->player, message);
 
-    if (h.ptr) {
+    if (h.has_value()) {
 	tq->program_stream = new_stream(100);
-	tq->program_object = db->verb_definer(h).v.obj;
+	tq->program_object = h->definer.v.obj;
 	tq->program_verb = str_dup(vname);
     }
 }
@@ -674,14 +674,14 @@ end_programming(tqueue * tq)
     if (!db->valid(tq->program_object))
 	notify(player, "That object appears to have disappeared ...");
     else {
-	db_verb_handle h;
+	std::optional<VerbRef> h;
 	Var desc;
 
 	desc.type = TYPE_STR;
 	desc.v.str = tq->program_verb;
 	h = find_described_verb(Var::new_obj(tq->program_object), desc);
 
-	if (!h.ptr)
+	if (!h.has_value())
 	    notify(player, "That verb appears to have disappeared ...");
 	else {
 	    struct state s;
@@ -698,7 +698,7 @@ end_programming(tqueue * tq)
 	    notify(player, buf);
 
 	    if (program) {
-		db->set_verb_program(h, program);
+		db->set_verb_program(*h, program);
 		notify(player, "Verb programmed.");
 	    } else
 		notify(player, "Verb not programmed.");
@@ -722,7 +722,7 @@ set_delimiter(char **slot, const char *string)
 }
 
 static int
-find_verb_on(Objid oid, Parsed_Command * pc, db_verb_handle * vh)
+find_verb_on(Objid oid, Parsed_Command * pc, std::optional<VerbRef> * vh)
 {
     if (!db->valid(oid))
 	return 0;
@@ -736,7 +736,7 @@ find_verb_on(Objid oid, Parsed_Command * pc, db_verb_handle * vh)
 				: pc->iobj == NOTHING ? ASPEC_NONE
 				: ASPEC_ANY));
 
-    return vh->ptr != 0;
+    return vh->has_value();
 }
 
 static int
@@ -800,7 +800,7 @@ do_command_task(tqueue * tq, char *command)
 			      ? db->object_location(tq->player)
 			      : NOTHING);
 	    Objid _this;
-	    db_verb_handle vh;
+	    std::optional<VerbRef> vh;
 	    Var result, args;
 
 	    result.type = TYPE_INT;	/* for free_var() if task isn't DONE */
@@ -821,12 +821,12 @@ do_command_task(tqueue * tq, char *command)
 		       || (db->valid(location)
 			   && !server_int_option("player_huh", PLAYER_HUH)
 			   && (vh = db->find_callable_verb(Var::new_obj(_this = location), "huh"),
-			       vh.ptr))
+			       vh.has_value()))
 		       || (db->valid(tq->player)
 			   && server_int_option("player_huh", PLAYER_HUH)
 			   && (vh = db->find_callable_verb(Var::new_obj(_this = tq->player), "huh"),
-			       vh.ptr))) {
-		do_input_task(tq->player, pc, _this, vh);
+			       vh.has_value()))) {
+		do_input_task(tq->player, pc, _this, *vh);
 	    } else {
 		notify(tq->player, "I couldn't understand that.");
 		tq->last_input_task_id = 0;
@@ -1185,7 +1185,7 @@ check_user_task_limit(Objid user)
     Var v;
 
     if (db->valid(user)
-	&& db->find_property(Var::new_obj(user), "queued_task_limit", &v).ptr
+	&& db->find_property(Var::new_obj(user), "queued_task_limit", &v).has_value()
 	&& v.type == TYPE_INT)
 	limit = v.v.num;
 
@@ -1780,7 +1780,7 @@ run_server_task_setting_id(Objid player, Var what, const char *verb,
 			   Var args, const char *argstr, Var *result,
 			   int *task_id)
 {
-    db_verb_handle h;
+    std::optional<VerbRef> h;
 
     current_task_id = new_task_id();
     current_local = new_map();
@@ -1789,8 +1789,8 @@ run_server_task_setting_id(Objid player, Var what, const char *verb,
 	*task_id = current_task_id;
 
     h = db->find_callable_verb(what, verb);
-    if (h.ptr)
-	return do_server_verb_task(what, verb, args, h, player, argstr,
+    if (h.has_value())
+	return do_server_verb_task(what, verb, args, *h, player, argstr,
 				   result, 1/*traceback*/);
     else {
 	/* simulate an empty verb */
@@ -2086,7 +2086,7 @@ read_task_queue(DbReader& r)
  * command.  Is only capable of finding verbs defined on permanent
  * objects (relies on `Objid' internally).
  */
-db_verb_handle
+std::optional<VerbRef>
 find_verb_for_programming(Objid player, const char *verbref,
 			  const char **message, const char **vname)
 {
@@ -2094,14 +2094,14 @@ find_verb_for_programming(Objid player, const char *verbref,
     char *colon = strchr(copy, ':');
     char *obj;
     Objid oid;
-    db_verb_handle h;
+    std::optional<VerbRef> h;
     static Stream *str = 0;
     Var desc;
 
     if (!str)
 	str = new_stream(100);
 
-    h.ptr = 0;
+    h.reset();
 
     if (!colon || colon[1] == '\0') {
 	free_str(copy);
@@ -2138,16 +2138,16 @@ find_verb_for_programming(Objid player, const char *verbref,
     h = find_described_verb(Var::new_obj(oid), desc);
     free_str(copy);
 
-    if (!h.ptr)
+    if (!h.has_value())
 	*message = "That object does not have that verb definition.";
-    else if (!db->verb_allows(h, player, VF_WRITE)
+    else if (!db->verb_allows(*h, player, VF_WRITE)
 	     || (server_flag_option("protect_set_verb_code", 0)
 		 && !db->is_wizard(player))) {
 	*message = "Permission denied.";
-	h.ptr = 0;
+	h.reset();
     } else {
 	stream_printf(str, "Now programming %s:%s.  Use \".\" to end.",
-		      db->object_name(oid), db->verb_names(h));
+		      db->object_name(oid), db->verb_names(*h));
 	*message = reset_stream(str);
     }
 

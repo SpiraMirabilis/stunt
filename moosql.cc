@@ -30,9 +30,9 @@ static MYSQL_CONN* newSqlConn(const Objid cid)
 	serv_opts = get_system_property("server_options");
 	if (serv_opts.type == TYPE_OBJ && db->valid(serv_opts.v.obj)) {
 		Var value;
-		db_prop_handle h;
+		std::optional<PropRef> h;
 		h = db->find_property(serv_opts, "max_mysql_connections", &value);
-		if (h.ptr) {
+		if (h.has_value()) {
 			if (value.type == TYPE_INT)
 				maxConn = value.v.num;
 			free_var(value);
@@ -853,9 +853,9 @@ bf_mysql_connect(Var arglist, Byte next, void *vdata, Objid progr) {
 	serv_opts = get_system_property("server_options");
 	if (serv_opts.type == TYPE_OBJ && db->valid(serv_opts.v.obj)) {
 		Var value;
-		db_prop_handle h;
+		std::optional<PropRef> h;
 		h = db->find_property(serv_opts, "default_mysql_options", &value);
-		if (h.ptr) {
+		if (h.has_value()) {
 			if (value.type == TYPE_MAP)
 				mapforeach(value, compare_options, (void *) wrapper);
 

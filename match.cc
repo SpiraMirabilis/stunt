@@ -31,10 +31,10 @@ static Var *
 aliases(Objid oid)
 {
     Var value;
-    db_prop_handle h;
+    std::optional<PropRef> h;
 
     h = db->find_property(Var::new_obj(oid), "aliases", &value);
-    if (!h.ptr || value.type != TYPE_LIST) {
+    if (!h.has_value() || value.type != TYPE_LIST) {
 	/* Simulate a pointer to an empty list */
 	return &zero;
     } else

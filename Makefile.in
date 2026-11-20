@@ -126,7 +126,7 @@ moo:	$(OBJS)
 	$(CXX) $(CFLAGS) $(OBJS) $(MYSQLLIBS) $(MYSQLINC) $(LIBRARIES) -o $@
 
 moosql.o: moosql.cc moosql.h
-	$(CXX) -std=c++11 -g -O $(MYSQLLIBS) $(MYSQLINC) -c -o $@ moosql.cc
+	$(CXX) -std=c++17 -g -O $(MYSQLLIBS) $(MYSQLINC) -c -o $@ moosql.cc
 
 crypt/x86.o: crypt/x86.S
 	$(CCAS) $(ASFLAGS) $< -o $@

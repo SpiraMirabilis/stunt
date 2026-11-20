@@ -146,7 +146,6 @@ FlatFileDatabase::read_verbdef(DbReader& r, Verbdef * v)
     v->owner = r.read_objid();
     v->perms = r.read_num();
     v->prep = r.read_num();
-    v->next = 0;
     v->program = 0;
 }
 
@@ -198,7 +197,6 @@ FlatFileDatabase::v4_read_object(DbReader& r)
     Object4 *o;
     char s[20];
     int i;
-    Verbdef *v, **prevv;
     int nprops;
 
     if (r.scanf("#%d", &oid) != 1 || oid != dbv4_last_used_objid() + 1)
@@ -226,13 +224,12 @@ FlatFileDatabase::v4_read_object(DbReader& r)
     o->child = r.read_objid();
     o->sibling = r.read_objid();
 
+    o->nverbdefs = r.read_num();
     o->verbdefs = 0;
-    prevv = &(o->verbdefs);
-    for (i = r.read_num(); i > 0; i--) {
-	v = (Verbdef *)mymalloc(sizeof(Verbdef), M_VERBDEF);
-	read_verbdef(r, v);
-	*prevv = v;
-	prevv = &(v->next);
+    if (o->nverbdefs > 0) {
+	o->verbdefs = (Verbdef *)mymalloc(o->nverbdefs * sizeof(Verbdef), M_VERBDEF);
+	for (i = 0; i < o->nverbdefs; i++)
+	    read_verbdef(r, &o->verbdefs[i]);
     }
 
     o->propdefs.cur_length = 0;
@@ -271,7 +268,6 @@ FlatFileDatabase::ng_read_object(DbReader& r, int anonymous)
     Object *o;
     char s[20];
     int i;
-    Verbdef *v, **prevv;
     int nprops;
 
     if (r.scanf("#%d", &oid) != 1)
@@ -308,13 +304,12 @@ FlatFileDatabase::ng_read_object(DbReader& r, int anonymous)
     o->parents = r.read_var();
     o->children = r.read_var();
 
+    o->nverbdefs = r.read_num();
     o->verbdefs = 0;
-    prevv = &(o->verbdefs);
-    for (i = r.read_num(); i > 0; i--) {
-	v = (Verbdef *)mymalloc(sizeof(Verbdef), M_VERBDEF);
-	read_verbdef(r, v);
-	*prevv = v;
-	prevv = &(v->next);
+    if (o->nverbdefs > 0) {
+	o->verbdefs = (Verbdef *)mymalloc(o->nverbdefs * sizeof(Verbdef), M_VERBDEF);
+	for (i = 0; i < o->nverbdefs; i++)
+	    read_verbdef(r, &o->verbdefs[i]);
     }
 
     o->propdefs.cur_length = 0;
@@ -350,9 +345,8 @@ void
 FlatFileDatabase::ng_write_object(DbWriter& w, Objid oid)
 {
     Object *o;
-    Verbdef *v;
     int i;
-    int nverbdefs, nprops;
+    int nprops;
 
     if (!valid(oid)) {
 	w.printf("#%d recycled\n", oid);
@@ -372,12 +366,9 @@ FlatFileDatabase::ng_write_object(DbWriter& w, Objid oid)
     w.write_var(o->parents);
     w.write_var(o->children);
 
-    for (v = o->verbdefs, nverbdefs = 0; v; v = v->next)
-	nverbdefs++;
-
-    w.write_num(nverbdefs);
-    for (v = o->verbdefs; v; v = v->next)
-	write_verbdef(w, v);
+    w.write_num(o->nverbdefs);
+    for (i = 0; i < o->nverbdefs; i++)
+	write_verbdef(w, &o->verbdefs[i]);
 
     w.write_num(o->propdefs.cur_length);
     for (i = 0; i < o->propdefs.cur_length; i++)
@@ -744,6 +735,7 @@ FlatFileDatabase::v4_upgrade_objects()
 	    _new->nval = dbv4_count_properties(oid);
 
 	    _new->verbdefs = o->verbdefs;
+	    _new->nverbdefs = o->nverbdefs;
 	    _new->propdefs = o->propdefs;
 	}
 	else {
@@ -772,13 +764,13 @@ FlatFileDatabase::v4_upgrade_objects()
 static const char *
 fmt_verb_name(void *data)
 {
-    db_verb_handle *h = (db_verb_handle *)data;
+    const VerbRef *h = (const VerbRef *)data;
     static Stream *s = 0;
 
     if (!s)
 	s = new_stream(40);
 
-    unparse_value(s, db->verb_definer(*h));
+    unparse_value(s, h->definer);
     stream_printf(s, ":%s", db->verb_names(*h));
 
     return reset_stream(s);
@@ -791,7 +783,7 @@ FlatFileDatabase::read_db_file(DbReader& r)
     int nobjs, nprogs, nusers;
     Var user_list;
     int i, vnum, dummy;
-    db_verb_handle h;
+    std::optional<VerbRef> h;
     Program *program;
 
     unsigned version;
@@ -941,16 +933,16 @@ FlatFileDatabase::read_db_file(DbReader& r)
 	    return 0;
 	}
 	h = find_indexed_verb(Var::new_obj(oid), vnum + 1);	/* DB file is 0-based. */
-	if (!h.ptr) {
+	if (!h) {
 	    errlog("READ_DB_FILE: Unknown verb index: #%d:%d.\n", oid, vnum);
 	    return 0;
 	}
-	program = r.read_program(r.version(), fmt_verb_name, &h);
+	program = r.read_program(r.version(), fmt_verb_name, &*h);
 	if (!program) {
 	    errlog("READ_DB_FILE: Unparsable program #%d:%d.\n", oid, vnum);
 	    return 0;
 	}
-	set_verb_program(h, program);
+	set_verb_program(*h, program);
 	if (i % 5000 == 0 || i == nprogs)
 	    oklog("LOADING: Done reading %d verb programs ...\n", i);
     }
@@ -1024,10 +1016,12 @@ FlatFileDatabase::write_db_file(DbWriter& w, const char *reason)
 	w.printf("%d\n", 0);
 
 	for (oid = 0; oid <= max_oid; oid++) {
-	    if (valid(oid))
-		for (v = priv_find_object(oid)->verbdefs; v; v = v->next)
-		    if (v->program)
+	    if (valid(oid)) {
+		Object *o = priv_find_object(oid);
+		for (int vi = 0; vi < o->nverbdefs; vi++)
+		    if (o->verbdefs[vi].program)
 			nprogs++;
+	    }
 	}
 
 	w.printf("%d\n", nprogs);
@@ -1035,8 +1029,10 @@ FlatFileDatabase::write_db_file(DbWriter& w, const char *reason)
 	oklog("%s: Writing %d MOO verb programs ...\n", reason, nprogs);
 	for (i = 0, oid = 0; oid <= max_oid; oid++) {
 	    if (valid(oid)) {
+		Object *o = priv_find_object(oid);
 		int vcount = 0;
-		for (v = priv_find_object(oid)->verbdefs; v; v = v->next) {
+		for (int vi = 0; vi < o->nverbdefs; vi++) {
+		    v = &o->verbdefs[vi];
 		    if (v->program) {
 			w.printf("#%d:%d\n", oid, vcount);
 			w.write_program(v->program);
