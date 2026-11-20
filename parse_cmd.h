@@ -19,7 +19,7 @@
 #define Parse_Cmd_H 1
 
 #include "config.h"
-#include "db.h"
+#include "database.h"
 #include "structures.h"
 
 typedef struct {

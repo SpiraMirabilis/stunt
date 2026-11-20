@@ -22,7 +22,7 @@
 #include "my-time.h"
 
 #include "config.h"
-#include "db.h"
+#include "database.h"
 #include "list.h"
 #include "match.h"
 #include "parse_cmd.h"

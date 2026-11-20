@@ -16,7 +16,7 @@
  *****************************************************************************/
 
 #include "collection.h"
-#include "db.h"
+#include "database.h"
 #include "dbio.h"
 #include "execute.h"
 #include "functions.h"
@@ -31,13 +31,13 @@
 static int
 controls(Objid who, Objid what)
 {
-    return is_wizard(who) || who == db_object_owner(what);
+    return db->is_wizard(who) || who == db->object_owner(what);
 }
 
 static int
 controls2(Objid who, Var what)
 {
-    return is_wizard(who) || who == db_object_owner2(what);
+    return db->is_wizard(who) || who == db->object_owner2(what);
 }
 
 static Var
@@ -58,7 +58,7 @@ all_valid(Var vars)
     Var var;
     int i, c;
     FOR_EACH(var, vars, i, c)
-	if (!valid(var.v.obj))
+	if (!db->valid(var.v.obj))
 	    return false;
     return true;
 }
@@ -69,7 +69,7 @@ all_allowed(Var vars, Objid progr, db_object_flag f)
     Var var;
     int i, c;
     FOR_EACH(var, vars, i, c)
-	if (!db_object_allows(var, progr, f))
+	if (!db->object_allows(var, progr, f))
 	    return false;
     return true;
 }
@@ -80,7 +80,7 @@ all_allowed(Var vars, Objid progr, db_object_flag f)
 static bool
 is_a_descendant(Var _this, Var obj)
 {
-    Var descendants = db_descendants(obj, true);
+    Var descendants = db->descendants(obj, true);
     int ret = ismember(_this, descendants, 1);
     free_var(descendants);
     return ret ? true : false;
@@ -92,7 +92,7 @@ is_a_descendant(Var _this, Var obj)
 static bool
 any_are_descendants(Var these, Var obj)
 {
-    Var _this, descendants = db_descendants(obj, true);
+    Var _this, descendants = db->descendants(obj, true);
     int i, c;
     FOR_EACH(_this, these, i, c) {
 	if (is_a_descendant(_this, obj)) {
@@ -119,7 +119,7 @@ do_move(Var arglist, Byte next, struct bf_move_data *data, Objid progr)
 
     switch (next) {
     case 1:			/* Check validity and decide `accepts' */
-	if (!valid(what) || (!valid(where) && where != NOTHING))
+	if (!db->valid(what) || (!db->valid(where) && where != NOTHING))
 	    return make_error_pack(E_INVARG);
 	else if (!controls(progr, what))
 	    return make_error_pack(E_PERM);
@@ -146,21 +146,21 @@ do_move(Var arglist, Byte next, struct bf_move_data *data, Objid progr)
 	accepts = is_true(arglist);
 
       accepts_decided:
-	if (!is_wizard(progr) && accepts == 0)
+	if (!db->is_wizard(progr) && accepts == 0)
 	    return make_error_pack(E_NACC);
 
-	if (!valid(what)
-	    || (where != NOTHING && !valid(where))
-	    || db_object_location(what) == where)
+	if (!db->valid(what)
+	    || (where != NOTHING && !db->valid(where))
+	    || db->object_location(what) == where)
 	    return no_var_pack();
 
 	/* Check to see that we're not trying to violate the hierarchy */
-	for (oid = where; oid != NOTHING; oid = db_object_location(oid))
+	for (oid = where; oid != NOTHING; oid = db->object_location(oid))
 	    if (oid == what)
 		return make_error_pack(E_RECMOVE);
 
-	oldloc = db_object_location(what);
-	db_change_location(what, where);
+	oldloc = db->object_location(what);
+	db->change_location(what, where);
 
 	args = make_arglist(what);
 	e = call_verb(oldloc, "exitfunc", Var::new_obj(oldloc), args, 0);
@@ -175,8 +175,8 @@ do_move(Var arglist, Byte next, struct bf_move_data *data, Objid progr)
 	/* e == E_INVIND or E_VERBNF, in both cases fall through */
 
     case 3:			/* Returned from exitfunc call */
-	if (valid(where) && valid(what)
-	    && db_object_location(what) == where) {
+	if (db->valid(where) && db->valid(what)
+	    && db->object_location(what) == where) {
 	    args = make_arglist(what);
 	    e = call_verb(where, "enterfunc", Var::new_obj(where), args, 0);
 	    /* e != E_INVIND */
@@ -275,7 +275,7 @@ bf_valid(Var arglist, Byte next, void *vdata, Objid progr)
 
     if (arglist.v.list[1].is_object()) {
 	r.type = TYPE_INT;
-	r.v.num = is_valid(arglist.v.list[1]);
+	r.v.num = db->is_valid(arglist.v.list[1]);
     }
     else {
 	free_var(arglist);
@@ -293,7 +293,7 @@ bf_max_object(Var arglist, Byte next, void *vdata, Objid progr)
 
     free_var(arglist);
     r.type = TYPE_OBJ;
-    r.v.obj = db_last_used_objid();
+    r.v.obj = db->last_used_objid();
     return make_var_pack(r);
 }
 
@@ -348,19 +348,19 @@ bf_create(Var arglist, Byte next, void *vdata, Objid progr)
 	bool anonymous = anon > 0 ? arglist.v.list[anon].v.num : false;
 
 	if ((anonymous && owner == NOTHING)
-	    || (!valid(owner) && owner != NOTHING)
+	    || (!db->valid(owner) && owner != NOTHING)
 	    || (arglist.v.list[1].type == TYPE_OBJ
-		&& !valid(arglist.v.list[1].v.obj)
+		&& !db->valid(arglist.v.list[1].v.obj)
 		&& arglist.v.list[1].v.obj != NOTHING)
 	    || (arglist.v.list[1].type == TYPE_LIST
 		&& !all_valid(arglist.v.list[1]))) {
 	    free_var(arglist);
 	    return make_error_pack(E_INVARG);
 	}
-	else if ((progr != owner && !is_wizard(progr))
+	else if ((progr != owner && !db->is_wizard(progr))
 		 || (arglist.v.list[1].type == TYPE_OBJ
-		     && valid(arglist.v.list[1].v.obj)
-		     && !db_object_allows(arglist.v.list[1], progr,
+		     && db->valid(arglist.v.list[1].v.obj)
+		     && !db->object_allows(arglist.v.list[1], progr,
 		                          anonymous ? FLAG_ANONYMOUS : FLAG_FERTILE))
 		 || (arglist.v.list[1].type == TYPE_LIST
 		     && !all_allowed(arglist.v.list[1], progr,
@@ -369,21 +369,21 @@ bf_create(Var arglist, Byte next, void *vdata, Objid progr)
 	    return make_error_pack(E_PERM);
 	}
 
-	if (valid(owner) && !decr_quota(owner)) {
+	if (db->valid(owner) && !decr_quota(owner)) {
 	    free_var(arglist);
 	    return make_error_pack(E_QUOTA);
 	}
 	else {
 	    enum error e;
-	    Objid last = db_last_used_objid();
-	    Objid oid = db_create_object();
+	    Objid last = db->last_used_objid();
+	    Objid oid = db->create_object();
 	    Var args;
 
-	    db_set_object_owner(oid, !valid(owner) ? oid : owner);
+	    db->set_object_owner(oid, !db->valid(owner) ? oid : owner);
 
-	    if (!db_change_parents(Var::new_obj(oid), arglist.v.list[1], none)) {
-		db_destroy_object(oid);
-		db_set_last_used_objid(last);
+	    if (!db->change_parents(Var::new_obj(oid), arglist.v.list[1], none)) {
+		db->destroy_object(oid);
+		db->set_last_used_objid(last);
 		free_var(arglist);
 		return make_error_pack(E_INVARG);
 	    }
@@ -394,7 +394,7 @@ bf_create(Var arglist, Byte next, void *vdata, Objid progr)
 	     */
 	    if (anonymous) {
 		r.type = TYPE_ANON;
-		r.v.anon = db_make_anonymous(oid, last);
+		r.v.anon = db->make_anonymous(oid, last);
 	    } else {
 		r.type = TYPE_OBJ;
 		r.v.obj = oid;
@@ -464,7 +464,7 @@ bf_chparent_chparents(Var arglist, Byte next, void *vdata, Objid progr)
 	return make_error_pack(E_TYPE);
     }
 
-    if (n > 2 && !is_wizard(progr)) {
+    if (n > 2 && !db->is_wizard(progr)) {
 	free_var(arglist);
 	return make_error_pack(E_PERM);
     }
@@ -472,8 +472,8 @@ bf_chparent_chparents(Var arglist, Byte next, void *vdata, Objid progr)
 	anon_kids = arglist.v.list[3];
     }
 
-    if (!is_valid(obj)
-	|| (what.type == TYPE_OBJ && !valid(what.v.obj)
+    if (!db->is_valid(obj)
+	|| (what.type == TYPE_OBJ && !db->valid(what.v.obj)
 	    && what.v.obj != NOTHING)
 	|| (what.type == TYPE_LIST
 	    && !all_valid(what))) {
@@ -481,8 +481,8 @@ bf_chparent_chparents(Var arglist, Byte next, void *vdata, Objid progr)
 	return make_error_pack(E_INVARG);
     }
     else if (!controls2(progr, obj)
-	     || (what.type == TYPE_OBJ && valid(what.v.obj)
-		 && !db_object_allows(what, progr, FLAG_FERTILE))
+	     || (what.type == TYPE_OBJ && db->valid(what.v.obj)
+		 && !db->object_allows(what, progr, FLAG_FERTILE))
 	     || (what.type == TYPE_LIST
 		 && !all_allowed(what, progr, FLAG_FERTILE))) {
 	free_var(arglist);
@@ -494,7 +494,7 @@ bf_chparent_chparents(Var arglist, Byte next, void *vdata, Objid progr)
 	return make_error_pack(E_RECMOVE);
     }
     else {
-	if (!db_change_parents(obj, what, anon_kids)) {
+	if (!db->change_parents(obj, what, anon_kids)) {
 	    free_var(arglist);
 	    return make_error_pack(E_INVARG);
 	}
@@ -516,11 +516,11 @@ bf_parent(Var arglist, Byte next, void *vdata, Objid progr)
     if (!arglist.v.list[1].is_object()) {
 	free_var(arglist);
 	return make_error_pack(E_TYPE);
-    } else if (!is_valid(arglist.v.list[1])) {
+    } else if (!db->is_valid(arglist.v.list[1])) {
 	free_var(arglist);
 	return make_error_pack(E_INVARG);
     } else {
-	r = var_ref(db_object_parents2(arglist.v.list[1]));
+	r = var_ref(db->object_parents2(arglist.v.list[1]));
 	free_var(arglist);
     }
 
@@ -545,11 +545,11 @@ bf_parents(Var arglist, Byte next, void *vdata, Objid progr)
     if (!arglist.v.list[1].is_object()) {
 	free_var(arglist);
 	return make_error_pack(E_TYPE);
-    }  else if (!is_valid(arglist.v.list[1])) {
+    }  else if (!db->is_valid(arglist.v.list[1])) {
 	free_var(arglist);
 	return make_error_pack(E_INVARG);
     } else {
-	r = var_ref(db_object_parents2(arglist.v.list[1]));
+	r = var_ref(db->object_parents2(arglist.v.list[1]));
 	free_var(arglist);
     }
 
@@ -574,11 +574,11 @@ bf_children(Var arglist, Byte next, void *vdata, Objid progr)
     if (!obj.is_object()) {
 	free_var(arglist);
 	return make_error_pack(E_TYPE);
-    } else if (!is_valid(obj)) {
+    } else if (!db->is_valid(obj)) {
 	free_var(arglist);
 	return make_error_pack(E_INVARG);
     } else {
-	Var r = var_ref(db_object_children2(obj));
+	Var r = var_ref(db->object_children2(obj));
 	free_var(arglist);
 	return make_var_pack(r);
     }
@@ -593,11 +593,11 @@ bf_ancestors(Var arglist, Byte next, void *vdata, Objid progr)
     if (!obj.is_object()) {
 	free_var(arglist);
 	return make_error_pack(E_TYPE);
-    } else if (!is_valid(obj)) {
+    } else if (!db->is_valid(obj)) {
 	free_var(arglist);
 	return make_error_pack(E_INVARG);
     } else {
-	Var r = db_ancestors(obj, full);
+	Var r = db->ancestors(obj, full);
 	free_var(arglist);
 	return make_var_pack(r);
     }
@@ -612,11 +612,11 @@ bf_descendants(Var arglist, Byte next, void *vdata, Objid progr)
     if (!obj.is_object()) {
 	free_var(arglist);
 	return make_error_pack(E_TYPE);
-    } else if (!is_valid(obj)) {
+    } else if (!db->is_valid(obj)) {
 	free_var(arglist);
 	return make_error_pack(E_INVARG);
     } else {
-	Var r = db_descendants(obj, full);
+	Var r = db->descendants(obj, full);
 	free_var(arglist);
 	return make_var_pack(r);
     }
@@ -626,11 +626,11 @@ static int
 move_to_nothing(Objid oid)
 {
     /* All we need to do is change the location and run the exitfunc. */
-    Objid oldloc = db_object_location(oid);
+    Objid oldloc = db->object_location(oid);
     Var args;
     enum error e;
 
-    db_change_location(oid, NOTHING);
+    db->change_location(oid, NOTHING);
 
     args = make_arglist(oid);
     e = call_verb(oldloc, "exitfunc", Var::new_obj(oldloc), args, 0);
@@ -652,11 +652,11 @@ first_proc(void *data, Objid oid)
 }
 
 static Objid
-get_first(Objid oid, int (*for_all) (Objid, int (*)(void *, Objid), void *))
+get_first(Objid oid, int (Database::*for_all) (Objid, int (*)(void *, Objid), void *))
 {
     Objid result = NOTHING;
 
-    for_all(oid, first_proc, &result);
+    (db->*for_all)(oid, first_proc, &result);
 
     return result;
 }
@@ -677,7 +677,7 @@ bf_recycle(Var arglist, Byte func_pc, void *vdata, Objid progr)
 	if (!obj.is_object()) {
 	    free_var(obj);
 	    return make_error_pack(E_TYPE);
-	} else if (!is_valid(obj) || db_object_has_flag2(obj, FLAG_RECYCLED)) {
+	} else if (!db->is_valid(obj) || db->object_has_flag2(obj, FLAG_RECYCLED)) {
 	    free_var(obj);
 	    return make_error_pack(E_INVARG);
 	} else if (!controls2(progr, obj)) {
@@ -685,7 +685,7 @@ bf_recycle(Var arglist, Byte func_pc, void *vdata, Objid progr)
 	    return make_error_pack(E_PERM);
 	}
 
-	db_set_object_flag2(obj, FLAG_RECYCLED);
+	db->set_object_flag2(obj, FLAG_RECYCLED);
 
 	/* Recycle permanent and anonymous objects.
 	 *
@@ -718,7 +718,7 @@ bf_recycle(Var arglist, Byte func_pc, void *vdata, Objid progr)
 
       moving_contents:
 
-	if (!is_valid(obj)) {
+	if (!db->is_valid(obj)) {
 	    free_var(obj);
 	    free_var(*data);
 	    free_data(data);
@@ -728,11 +728,11 @@ bf_recycle(Var arglist, Byte func_pc, void *vdata, Objid progr)
 	if (TYPE_OBJ == obj.type) {
 	    Objid c, oid = obj.v.obj;
 
-	    while ((c = get_first(oid, db_for_all_contents)) != NOTHING)
+	    while ((c = get_first(oid, &Database::for_all_contents)) != NOTHING)
 		if (move_to_nothing(c))
 		    return make_call_pack(2, data);
 
-	    if (db_object_location(oid) != NOTHING && move_to_nothing(oid))
+	    if (db->object_location(oid) != NOTHING && move_to_nothing(oid))
 		/* Return to same case because this :exitfunc might add new */
 		/* contents to OID or even move OID right back in. */
 		return make_call_pack(2, data);
@@ -740,11 +740,11 @@ bf_recycle(Var arglist, Byte func_pc, void *vdata, Objid progr)
 	    /* we can now be confident that OID has no contents and no location */
 
 	    /* do the same thing for the inheritance hierarchy */
-	    while ((c = get_first(oid, db_for_all_children)) != NOTHING) {
-		Var cp = db_object_parents(c);
-		Var op = db_object_parents(oid);
+	    while ((c = get_first(oid, &Database::for_all_children)) != NOTHING) {
+		Var cp = db->object_parents(c);
+		Var op = db->object_parents(oid);
 		if (cp.is_obj()) {
-		    db_change_parents(Var::new_obj(c), op, none);
+		    db->change_parents(Var::new_obj(c), op, none);
 		}
 		else {
 		    int i = 1;
@@ -755,7 +755,7 @@ bf_recycle(Var arglist, Byte func_pc, void *vdata, Objid progr)
 			i++;
 		    }
 		    if (op.is_obj()) {
-			if (valid(op.v.obj))
+			if (db->valid(op.v.obj))
 			    _new = setadd(_new, var_ref(op));
 		    }
 		    else {
@@ -769,16 +769,16 @@ bf_recycle(Var arglist, Byte func_pc, void *vdata, Objid progr)
 			_new = setadd(_new, var_ref(cp.v.list[i]));
 			i++;
 		    }
-		    db_change_parents(Var::new_obj(c), _new, none);
+		    db->change_parents(Var::new_obj(c), _new, none);
 		    free_var(_new);
 		}
 	    }
 
-	    db_change_parents(obj, nothing, none);
+	    db->change_parents(obj, nothing, none);
 
-	    incr_quota(db_object_owner(oid));
+	    incr_quota(db->object_owner(oid));
 
-	    db_destroy_object(oid);
+	    db->destroy_object(oid);
 
 	    free_var(obj);
 	    free_var(*data);
@@ -786,16 +786,16 @@ bf_recycle(Var arglist, Byte func_pc, void *vdata, Objid progr)
 	    return no_var_pack();
 	}
 	else if (TYPE_ANON == obj.type) {
-	    /* We'd like to run `db_change_parents()' to be consistent
+	    /* We'd like to run `db->change_parents()' to be consistent
 	     * with the pattern laid out for permanent objects, but we
 	     * can't because the object can be invalid at this point
 	     * due to changes in parentage.
 	     */
-	    /*db_change_parents(obj, nothing, none);*/
+	    /*db->change_parents(obj, nothing, none);*/
 
-	    incr_quota(db_object_owner2(obj));
+	    incr_quota(db->object_owner2(obj));
 
-	    db_destroy_anonymous_object(obj.v.anon);
+	    db->destroy_anonymous_object(obj.v.anon);
 
 	    free_var(obj);
 	    free_var(*data);
@@ -839,7 +839,7 @@ static package
 bf_players(Var arglist, Byte next, void *vdata, Objid progr)
 {				/* () */
     free_var(arglist);
-    return make_var_pack(var_ref(db_all_users()));
+    return make_var_pack(var_ref(db->all_users()));
 }
 
 static package
@@ -850,11 +850,11 @@ bf_is_player(Var arglist, Byte next, void *vdata, Objid progr)
 
     free_var(arglist);
 
-    if (!valid(oid))
+    if (!db->valid(oid))
 	return make_error_pack(E_INVARG);
 
     r.type = TYPE_INT;
-    r.v.num = is_user(oid);
+    r.v.num = db->is_user(oid);
     return make_var_pack(r);
 }
 
@@ -869,16 +869,16 @@ bf_set_player_flag(Var arglist, Byte next, void *vdata, Objid progr)
 
     free_var(arglist);
 
-    if (!valid(obj.v.obj))
+    if (!db->valid(obj.v.obj))
 	return make_error_pack(E_INVARG);
-    else if (!is_wizard(progr))
+    else if (!db->is_wizard(progr))
 	return make_error_pack(E_PERM);
 
     if (flag) {
-	db_set_object_flag(obj.v.obj, FLAG_USER);
+	db->set_object_flag(obj.v.obj, FLAG_USER);
     } else {
 	boot_player(obj.v.obj);
-	db_clear_object_flag(obj.v.obj, FLAG_USER);
+	db->clear_object_flag(obj.v.obj, FLAG_USER);
     }
     return no_var_pack();
 }
@@ -891,17 +891,17 @@ bf_object_bytes(Var arglist, Byte next, void *vdata, Objid progr)
     if (!obj.is_object()) {
 	free_var(arglist);
 	return make_error_pack(E_TYPE);
-    } else if (!is_valid(obj)) {
+    } else if (!db->is_valid(obj)) {
 	free_var(arglist);
 	return make_error_pack(E_INVIND);
-    } else if (!is_wizard(progr)) {
+    } else if (!db->is_wizard(progr)) {
 	free_var(arglist);
 	return make_error_pack(E_PERM);
     } else {
 	Var v;
 
 	v.type = TYPE_INT;
-	v.v.num = db_object_bytes(obj);
+	v.v.num = db->object_bytes(obj);
 
 	free_var(arglist);
 
@@ -919,11 +919,11 @@ bf_isa(Var arglist, Byte next, void *vdata, Objid progr)
 	free_var(arglist);
 	return make_error_pack(E_TYPE);
     }
-    else if (!is_valid(object)) {
+    else if (!db->is_valid(object)) {
 	free_var(arglist);
 	return make_var_pack(Var::new_int(0));
     }
-    else if (db_object_isa(object, parent)) {
+    else if (db->object_isa(object, parent)) {
 	free_var(arglist);
 	return make_var_pack(Var::new_int(1));
     }

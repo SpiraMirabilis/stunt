@@ -26,9 +26,7 @@
 #include "my-string.h"
 
 #include "config.h"
-#include "db.h"
-#include "db_private.h"
-#include "db_tune.h"
+#include "flatfile_db.h"
 #include "list.h"
 #include "log.h"
 #include "parse_cmd.h"
@@ -46,14 +44,14 @@
 #define PERMMASK   0xF
 
 int
-db_add_verb(Var obj, const char *vnames, Objid owner, unsigned flags,
+FlatFileDatabase::add_verb(Var obj, const char *vnames, Objid owner, unsigned flags,
 	    db_arg_spec dobj, db_prep_spec prep, db_arg_spec iobj)
 {
-    Object *o = dbpriv_dereference(obj);
+    Object *o = priv_dereference(obj);
     Verbdef *v, *newv;
     int count;
 
-    db_priv_affected_callable_verb_lookup();
+    priv_affected_callable_verb_lookup();
 
     newv = (Verbdef *)mymalloc(sizeof(Verbdef), M_VERBDEF);
     newv->name = vnames;
@@ -72,8 +70,8 @@ db_add_verb(Var obj, const char *vnames, Objid owner, unsigned flags,
     return count;
 }
 
-static Verbdef *
-find_verbdef_by_name(Object * o, const char *vname, int check_x_bit)
+Verbdef *
+FlatFileDatabase::find_verbdef_by_name(Object * o, const char *vname, int check_x_bit)
 {
     Verbdef *v;
 
@@ -86,10 +84,10 @@ find_verbdef_by_name(Object * o, const char *vname, int check_x_bit)
 }
 
 int
-db_count_verbs(Var obj)
+FlatFileDatabase::count_verbs(Var obj)
 {
     int count = 0;
-    Object *o = dbpriv_dereference(obj);
+    Object *o = priv_dereference(obj);
     Verbdef *v;
 
     for (v = o->verbdefs; v; v = v->next)
@@ -99,11 +97,11 @@ db_count_verbs(Var obj)
 }
 
 int
-db_for_all_verbs(Var obj,
+FlatFileDatabase::for_all_verbs(Var obj,
 		 int (*func) (void *data, const char *vname),
 		 void *data)
 {
-    Object *o = dbpriv_dereference(obj);
+    Object *o = priv_dereference(obj);
     Verbdef *v;
 
     for (v = o->verbdefs; v; v = v->next)
@@ -114,22 +112,18 @@ db_for_all_verbs(Var obj,
 }
 
 /* A better plan may be to make `definer' a `Var', but this should
- * work.  See `db_verb_definer' for the consequence of this decision.
+ * work.  See `verb_definer' for the consequence of this decision.
  */
-typedef struct {		/* non-null db_verb_handles point to these */
-    Object *definer;
-    Verbdef *verbdef;
-} handle;
 
 void
-db_delete_verb(db_verb_handle vh)
+FlatFileDatabase::delete_verb(db_verb_handle vh)
 {
     handle *h = (handle *)vh.ptr;
     Object *o = h->definer;
     Verbdef *v = h->verbdef;
     Verbdef *vv;
 
-    db_priv_affected_callable_verb_lookup();
+    priv_affected_callable_verb_lookup();
 
     vv = o->verbdefs;
     if (vv == v)
@@ -148,7 +142,7 @@ db_delete_verb(db_verb_handle vh)
 }
 
 db_verb_handle
-db_find_command_verb(Objid oid, const char *verb,
+FlatFileDatabase::find_command_verb(Objid oid, const char *verb,
 		     db_arg_spec dobj, unsigned prep, db_arg_spec iobj)
 {
     Object *o;
@@ -160,10 +154,10 @@ db_find_command_verb(Objid oid, const char *verb,
     Var ancestor;
     int i, c;
 
-    ancestors = db_ancestors(Var::new_obj(oid), true);
+    ancestors = this->ancestors(Var::new_obj(oid), true);
 
     FOR_EACH(ancestor, ancestors, i, c) {
-	o = dbpriv_find_object(ancestor.v.obj);
+	o = priv_find_object(ancestor.v.obj);
 	for (v = o->verbdefs; v; v = v->next) {
 	    db_arg_spec vdobj = (db_arg_spec)((v->perms >> DOBJSHIFT) & OBJMASK);
 	    db_arg_spec viobj = (db_arg_spec)((v->perms >> IOBJSHIFT) & OBJMASK);
@@ -190,33 +184,11 @@ db_find_command_verb(Objid oid, const char *verb,
     return vh;
 }
 
-#ifdef VERB_CACHE
-int db_verb_generation = 0;
-
-int verbcache_hit = 0;
-int verbcache_neg_hit = 0;
-int verbcache_miss = 0;
-
-typedef struct vc_entry vc_entry;
-
-struct vc_entry {
-    unsigned int hash;
-#ifdef RONG
-    int generation;
-#endif
-    Object *object;
-    char *verbname;
-    handle h;
-    struct vc_entry *next;
-};
-
-static vc_entry **vc_table = NULL;
-static int vc_size = 0;
 
 #define DEFAULT_VC_SIZE 7507
 
 void
-db_priv_affected_callable_verb_lookup(void)
+FlatFileDatabase::priv_affected_callable_verb_lookup(void)
 {
     int i;
     vc_entry *vc, *vc_next;
@@ -224,7 +196,7 @@ db_priv_affected_callable_verb_lookup(void)
     if (vc_table == NULL)
 	return;
 
-    db_verb_generation++;
+    verb_generation++;
 
     for (i = 0; i < vc_size; i++) {
 	vc = vc_table[i];
@@ -238,8 +210,8 @@ db_priv_affected_callable_verb_lookup(void)
     }
 }
 
-static void
-make_vc_table(int size)
+void
+FlatFileDatabase::make_vc_table(int size)
 {
     int i;
 
@@ -253,7 +225,7 @@ make_vc_table(int size)
 #define VC_CACHE_STATS_MAX 16
 
 Var
-db_verb_cache_stats(void)
+FlatFileDatabase::verb_cache_stats(void)
 {
     int i, depth, histogram[VC_CACHE_STATS_MAX + 1];
     vc_entry *vc;
@@ -280,7 +252,7 @@ db_verb_cache_stats(void)
     v.v.list[3].type = TYPE_INT;
     v.v.list[3].v.num = verbcache_miss;
     v.v.list[4].type = TYPE_INT;
-    v.v.list[4].v.num = db_verb_generation;
+    v.v.list[4].v.num = verb_generation;
     vv = (v.v.list[5] = new_list(VC_CACHE_STATS_MAX + 1));
     for (i = 0; i < VC_CACHE_STATS_MAX + 1; i++) {
 	vv.v.list[i + 1].type = TYPE_INT;
@@ -290,7 +262,7 @@ db_verb_cache_stats(void)
 }
 
 void
-db_log_cache_stats(void)
+FlatFileDatabase::log_cache_stats(void)
 {
     int i, depth, histogram[VC_CACHE_STATS_MAX + 1];
     vc_entry *vc;
@@ -309,27 +281,21 @@ db_log_cache_stats(void)
     }
 
     oklog("Verb cache stat summary: %d hits, %d misses, %d generations\n",
-	  verbcache_hit, verbcache_miss, db_verb_generation);
+	  verbcache_hit, verbcache_miss, verb_generation);
     oklog("Depth   Count\n");
     for (i = 0; i < VC_CACHE_STATS_MAX + 1; i++)
 	oklog("%-5d   %-5d\n", i, histogram[i]);
     oklog("---\n");
 }
 
-#endif
 
 /*
- * Used by `db_find_callable_verb' once a suitable starting point
+ * Used by `find_callable_verb' once a suitable starting point
  * is found.  The function iterates through all ancestors looking
  * for a matching verbdef.
  */
-struct verbdef_definer_data {
-    Object *o;
-    Verbdef *v;
-};
-
-static struct verbdef_definer_data
-find_callable_verbdef(Object *start, const char *verb)
+FlatFileDatabase::verbdef_definer_data
+FlatFileDatabase::find_callable_verbdef(Object *start, const char *verb)
 {
     Object *o = NULL;
     Verbdef *v = NULL;
@@ -348,7 +314,7 @@ find_callable_verbdef(Object *start, const char *verb)
 
 	POP_TOP(top, stack);
 
-	o = dbpriv_find_object(top.v.obj);
+	o = priv_find_object(top.v.obj);
 	free_var(top);
 
 	if (!o) /* if it's invalid, AKA $nothing */
@@ -373,20 +339,15 @@ find_callable_verbdef(Object *start, const char *verb)
 
 /* does NOT consume `recv' and `verb' */
 db_verb_handle
-db_find_callable_verb(Var recv, const char *verb)
+FlatFileDatabase::find_callable_verb(Var recv, const char *verb)
 {
     if (!recv.is_object())
 	panic("DB_FIND_CALLABLE_VERB: Not an object!");
 
     Object *o;
-#ifdef VERB_CACHE
     vc_entry *new_vc;
-#else
-    static handle h;
-#endif
     db_verb_handle vh;
 
-#ifdef VERB_CACHE
     /*
      * First, find the `first_parent_with_verbs'.  This is the first
      * ancestor of a parent that actually defines a verb.  If I define
@@ -405,7 +366,7 @@ db_find_callable_verb(Var recv, const char *verb)
 	POP_TOP(top, stack);
 
 	if (top.is_object() && is_valid(top)) {
-	    o = dbpriv_dereference(top);
+	    o = priv_dereference(top);
 	    if (o->verbdefs == NULL) {
 		/* keep looking */
 		stack = (TYPE_OBJ == o->parents.type)
@@ -459,14 +420,7 @@ db_find_callable_verb(Var recv, const char *verb)
 	/* a swing and a miss */
 	verbcache_miss++;
 
-#else
-	if (recv.is_object() && is_valid(recv))
-	    o = dbpriv_dereference(recv);
-	else
-	    o = NULL;
-#endif
 
-#ifdef VERB_CACHE
 	/*
 	 * Add the entry to the verbcache whether we find it or not.  This
 	 * means we do "negative caching", keeping track of failed lookups
@@ -481,30 +435,21 @@ db_find_callable_verb(Var recv, const char *verb)
 	new_vc->h.verbdef = NULL;
 	new_vc->next = vc_table[bucket];
 	vc_table[bucket] = new_vc;
-#endif
 
 	struct verbdef_definer_data data = find_callable_verbdef(o, verb);
 	if (data.o != NULL && data.v != NULL) {
 
-#ifdef VERB_CACHE
 	    free_var(stack);
 
 	    new_vc->h.definer = data.o;
 	    new_vc->h.verbdef = data.v;
 	    vh.ptr = &new_vc->h;
-#else
-	    h.definer = data.o;
-	    h.verbdef = data.v;
-	    vh.ptr = &h;
-#endif
 	    return vh;
 	}
 
-#ifdef VERB_CACHE
     }
 
     free_var(stack);
-#endif
 
     /*
      * note that the verbcache has cleared h.verbdef, so it defaults to a
@@ -516,9 +461,9 @@ db_find_callable_verb(Var recv, const char *verb)
 }
 
 db_verb_handle
-db_find_defined_verb(Var obj, const char *vname, int allow_numbers)
+FlatFileDatabase::find_defined_verb(Var obj, const char *vname, int allow_numbers)
 {
-    Object *o = dbpriv_dereference(obj);
+    Object *o = priv_dereference(obj);
     Verbdef *v;
     char *p;
     int num, i;
@@ -547,9 +492,9 @@ db_find_defined_verb(Var obj, const char *vname, int allow_numbers)
 }
 
 db_verb_handle
-db_find_indexed_verb(Var obj, unsigned index)
+FlatFileDatabase::find_indexed_verb(Var obj, unsigned index)
 {
-    Object *o = dbpriv_dereference(obj);
+    Object *o = priv_dereference(obj);
     Verbdef *v;
     unsigned i;
     static handle h;
@@ -569,7 +514,7 @@ db_find_indexed_verb(Var obj, unsigned index)
 }
 
 Var
-db_verb_definer(db_verb_handle vh)
+FlatFileDatabase::verb_definer(db_verb_handle vh)
 {
     Var r;
     handle *h = (handle *) vh.ptr;
@@ -591,7 +536,7 @@ db_verb_definer(db_verb_handle vh)
 }
 
 const char *
-db_verb_names(db_verb_handle vh)
+FlatFileDatabase::verb_names(db_verb_handle vh)
 {
     handle *h = (handle *) vh.ptr;
 
@@ -603,11 +548,11 @@ db_verb_names(db_verb_handle vh)
 }
 
 void
-db_set_verb_names(db_verb_handle vh, const char *names)
+FlatFileDatabase::set_verb_names(db_verb_handle vh, const char *names)
 {
     handle *h = (handle *) vh.ptr;
 
-    db_priv_affected_callable_verb_lookup();
+    priv_affected_callable_verb_lookup();
 
     if (h) {
 	if (h->verbdef->name)
@@ -618,7 +563,7 @@ db_set_verb_names(db_verb_handle vh, const char *names)
 }
 
 Objid
-db_verb_owner(db_verb_handle vh)
+FlatFileDatabase::verb_owner(db_verb_handle vh)
 {
     handle *h = (handle *) vh.ptr;
 
@@ -630,7 +575,7 @@ db_verb_owner(db_verb_handle vh)
 }
 
 void
-db_set_verb_owner(db_verb_handle vh, Objid owner)
+FlatFileDatabase::set_verb_owner(db_verb_handle vh, Objid owner)
 {
     handle *h = (handle *) vh.ptr;
 
@@ -641,7 +586,7 @@ db_set_verb_owner(db_verb_handle vh, Objid owner)
 }
 
 unsigned
-db_verb_flags(db_verb_handle vh)
+FlatFileDatabase::verb_flags(db_verb_handle vh)
 {
     handle *h = (handle *) vh.ptr;
 
@@ -653,11 +598,11 @@ db_verb_flags(db_verb_handle vh)
 }
 
 void
-db_set_verb_flags(db_verb_handle vh, unsigned flags)
+FlatFileDatabase::set_verb_flags(db_verb_handle vh, unsigned flags)
 {
     handle *h = (handle *) vh.ptr;
 
-    db_priv_affected_callable_verb_lookup();
+    priv_affected_callable_verb_lookup();
 
     if (h) {
 	h->verbdef->perms &= ~PERMMASK;
@@ -667,7 +612,7 @@ db_set_verb_flags(db_verb_handle vh, unsigned flags)
 }
 
 Program *
-db_verb_program(db_verb_handle vh)
+FlatFileDatabase::verb_program(db_verb_handle vh)
 {
     handle *h = (handle *) vh.ptr;
 
@@ -681,7 +626,7 @@ db_verb_program(db_verb_handle vh)
 }
 
 void
-db_set_verb_program(db_verb_handle vh, Program * program)
+FlatFileDatabase::set_verb_program(db_verb_handle vh, Program * program)
 {
     handle *h = (handle *) vh.ptr;
 
@@ -694,7 +639,7 @@ db_set_verb_program(db_verb_handle vh, Program * program)
 }
 
 void
-db_verb_arg_specs(db_verb_handle vh,
+FlatFileDatabase::verb_arg_specs(db_verb_handle vh,
 	     db_arg_spec * dobj, db_prep_spec * prep, db_arg_spec * iobj)
 {
     handle *h = (handle *) vh.ptr;
@@ -708,12 +653,12 @@ db_verb_arg_specs(db_verb_handle vh,
 }
 
 void
-db_set_verb_arg_specs(db_verb_handle vh,
+FlatFileDatabase::set_verb_arg_specs(db_verb_handle vh,
 		   db_arg_spec dobj, db_prep_spec prep, db_arg_spec iobj)
 {
     handle *h = (handle *) vh.ptr;
 
-    db_priv_affected_callable_verb_lookup();
+    priv_affected_callable_verb_lookup();
 
     if (h) {
 	h->verbdef->perms = ((h->verbdef->perms & PERMMASK)
@@ -725,9 +670,9 @@ db_set_verb_arg_specs(db_verb_handle vh,
 }
 
 int
-db_verb_allows(db_verb_handle h, Objid progr, db_verb_flag flag)
+FlatFileDatabase::verb_allows(db_verb_handle h, Objid progr, db_verb_flag flag)
 {
-    return ((db_verb_flags(h) & flag)
-	    || progr == db_verb_owner(h)
+    return ((verb_flags(h) & flag)
+	    || progr == verb_owner(h)
 	    || is_wizard(progr));
 }

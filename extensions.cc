@@ -34,7 +34,7 @@
 
 #include "bf_register.h"
 #include "functions.h"
-#include "db_tune.h"
+#include "database.h"
 
 #if EXAMPLE
 
@@ -149,10 +149,10 @@ bf_verb_cache_stats(Var arglist, Byte next, void *vdata, Objid progr)
 
     free_var(arglist);
 
-    if (!is_wizard(progr)) {
+    if (!db->is_wizard(progr)) {
 	return make_error_pack(E_PERM);
     }
-    r = db_verb_cache_stats();
+    r = db->verb_cache_stats();
 
     return make_var_pack(r);
 }
@@ -162,10 +162,10 @@ bf_log_cache_stats(Var arglist, Byte next, void *vdata, Objid progr)
 {
     free_var(arglist);
 
-    if (!is_wizard(progr)) {
+    if (!db->is_wizard(progr)) {
 	return make_error_pack(E_PERM);
     }
-    db_log_cache_stats();
+    db->log_cache_stats();
 
     return no_var_pack();
 }

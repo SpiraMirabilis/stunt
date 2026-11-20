@@ -22,7 +22,7 @@
 #include "my-string.h"
 
 #include "config.h"
-#include "db.h"
+#include "database.h"
 #include "dbio.h"
 #include "garbage.h"
 #include "list.h"
@@ -163,7 +163,7 @@ aux_free(Var v)
 	myfree(v.v.tree, M_TREE);
 	break;
     case TYPE_ANON:
-	assert(db_object_has_flag2(v, FLAG_INVALID));
+	assert(db->object_has_flag2(v, FLAG_INVALID));
 	myfree(v.v.anon, M_ANON);
 	break;
     }
@@ -217,14 +217,14 @@ complex_free_var(Var v)
 	 */
 	if (v.v.anon) {
 	    if (delref(v.v.anon) == 0) {
-		if (db_object_has_flag2(v, FLAG_RECYCLED)) {
+		if (db->object_has_flag2(v, FLAG_RECYCLED)) {
 		    gc_set_color(v.v.anon, GC_BLACK);
 		    if (!gc_is_buffered(v.v.anon))
 			myfree(v.v.anon, M_ANON);
 		}
-		else if (db_object_has_flag2(v, FLAG_INVALID)) {
-		    incr_quota(db_object_owner2(v));
-		    db_destroy_anonymous_object(v.v.anon);
+		else if (db->object_has_flag2(v, FLAG_INVALID)) {
+		    incr_quota(db->object_owner2(v));
+		    db->destroy_anonymous_object(v.v.anon);
 		    gc_set_color(v.v.anon, GC_BLACK);
 		    if (!gc_is_buffered(v.v.anon))
 			myfree(v.v.anon, M_ANON);
@@ -267,12 +267,12 @@ complex_free_var(Var v)
 	break;
     case TYPE_ANON:
 	if (v.v.anon && delref(v.v.anon) == 0) {
-	    if (db_object_has_flag2(v, FLAG_RECYCLED)) {
+	    if (db->object_has_flag2(v, FLAG_RECYCLED)) {
 		myfree(v.v.anon, M_ANON);
 	    }
-	    else if (db_object_has_flag2(v, FLAG_INVALID)) {
-		incr_quota(db_object_owner2(v));
-		db_destroy_anonymous_object(v.v.anon);
+	    else if (db->object_has_flag2(v, FLAG_INVALID)) {
+		incr_quota(db->object_owner2(v));
+		db->destroy_anonymous_object(v.v.anon);
 		myfree(v.v.anon, M_ANON);
 	    }
 	    else {
@@ -571,16 +571,16 @@ get_system_property(const char *name)
     Var value;
     db_prop_handle h;
 
-    if (!valid(SYSTEM_OBJECT)) {
+    if (!db->valid(SYSTEM_OBJECT)) {
 	value.type = TYPE_ERR;
 	value.v.err = E_INVIND;
 	return value;
     }
-    h = db_find_property(Var::new_obj(SYSTEM_OBJECT), name, &value);
+    h = db->find_property(Var::new_obj(SYSTEM_OBJECT), name, &value);
     if (!h.ptr) {
 	value.type = TYPE_ERR;
 	value.v.err = E_PROPNF;
-    } else if (!db_is_property_built_in(h))	/* make two cases the same */
+    } else if (!db->is_property_built_in(h))	/* make two cases the same */
 	value = var_ref(value);
     return value;
 }
@@ -730,8 +730,8 @@ anonymizing_var_ref(Var v, Objid progr)
     if (TYPE_ANON != v.type)
 	return var_ref(v);
 
-    if (valid(progr)
-        && (is_wizard(progr) || db_object_owner2(v) == progr))
+    if (db->valid(progr)
+        && (db->is_wizard(progr) || db->object_owner2(v) == progr))
 	return var_ref(v);
 
     r.type = TYPE_ANON;

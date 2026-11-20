@@ -19,7 +19,7 @@
 
 #include "collection.h"
 #include "config.h"
-#include "db.h"
+#include "database.h"
 #include "dbio.h"
 #include "decompile.h"
 #include "eval_env.h"
@@ -623,10 +623,10 @@ call_verb2(Objid recv, const char *vname, Var _this, Var args, int do_pass)
     if (do_pass) {
 	Objid where;
 
-	if (!is_valid(RUN_ACTIV.vloc))
+	if (!db->is_valid(RUN_ACTIV.vloc))
 	    return E_INVIND;
 
-	Var parents = db_object_parents2(RUN_ACTIV.vloc);
+	Var parents = db->object_parents2(RUN_ACTIV.vloc);
 
 	if (TYPE_LIST == parents.type) {
 	  if (listlength(parents) == 0)
@@ -638,7 +638,7 @@ call_verb2(Objid recv, const char *vname, Var _this, Var args, int do_pass)
 	    int i, c;
 	    FOR_EACH(parent, parents, i, c) {
 		where = parent.v.obj;
-		h = db_find_callable_verb(Var::new_obj(where), vname);
+		h = db->find_callable_verb(Var::new_obj(where), vname);
 		if (h.ptr)
 		    break;
 	    }
@@ -648,19 +648,19 @@ call_verb2(Objid recv, const char *vname, Var _this, Var args, int do_pass)
 	     * is valid.
 	     */
 	    where = parents.v.obj;
-	    if (!valid(where))
+	    if (!db->valid(where))
 		return E_INVIND;
-	    h = db_find_callable_verb(Var::new_obj(where), vname);
+	    h = db->find_callable_verb(Var::new_obj(where), vname);
 	}
 	else {
 	    return E_VERBNF;
 	}
     }
     else {
-	if (TYPE_ANON == _this.type && is_valid(_this))
-	    h = db_find_callable_verb(_this, vname);
-	else if (valid(recv))
-	    h = db_find_callable_verb(Var::new_obj(recv), vname);
+	if (TYPE_ANON == _this.type && db->is_valid(_this))
+	    h = db->find_callable_verb(_this, vname);
+	else if (db->valid(recv))
+	    h = db->find_callable_verb(Var::new_obj(recv), vname);
 	else
 	    return E_INVIND;
     }
@@ -670,15 +670,15 @@ call_verb2(Objid recv, const char *vname, Var _this, Var args, int do_pass)
     else if (!push_activation())
 	return E_MAXREC;
 
-    program = db_verb_program(h);
+    program = db->verb_program(h);
     RUN_ACTIV.prog = program_ref(program);
     RUN_ACTIV._this = var_ref(_this);
-    RUN_ACTIV.progr = db_verb_owner(h);
+    RUN_ACTIV.progr = db->verb_owner(h);
     RUN_ACTIV.recv = recv;
-    RUN_ACTIV.vloc = var_ref(db_verb_definer(h));
+    RUN_ACTIV.vloc = var_ref(db->verb_definer(h));
     RUN_ACTIV.verb = str_ref(vname);
-    RUN_ACTIV.verbname = str_ref(db_verb_names(h));
-    RUN_ACTIV.debug = (db_verb_flags(h) & VF_DEBUG);
+    RUN_ACTIV.verbname = str_ref(db->verb_names(h));
+    RUN_ACTIV.debug = (db->verb_flags(h) & VF_DEBUG);
 
     alloc_rt_stack(&RUN_ACTIV, program->main_vector.max_stack);
     RUN_ACTIV.pc = 0;
@@ -703,7 +703,7 @@ call_verb2(Objid recv, const char *vname, Var _this, Var args, int do_pass)
     ENV_COPY(SLOT_IOBJ);
     ENV_COPY(SLOT_IOBJSTR);
 
-    if (is_wizard(CALLER_ACTIV.progr) &&
+    if (db->is_wizard(CALLER_ACTIV.progr) &&
 	(CALLER_ACTIV.rt_env[SLOT_PLAYER].type == TYPE_OBJ))
 	ENV_COPY(SLOT_PLAYER);
     else
@@ -723,7 +723,7 @@ call_verb2(Objid recv, const char *vname, Var _this, Var args, int do_pass)
 #ifdef IGNORE_PROP_PROTECTED
 #define bi_prop_protected(prop, progr) (0)
 #else
-#define bi_prop_protected(prop, progr) ((!is_wizard(progr)) && server_flag_option_cached(prop))
+#define bi_prop_protected(prop, progr) ((!db->is_wizard(progr)) && server_flag_option_cached(prop))
 #endif				/* IGNORE_PROP_PROTECTED */
 
 /** 
@@ -1566,7 +1566,7 @@ do {								\
 		    free_var(propname);
 		    free_var(obj);
 		    PUSH_ERROR(E_TYPE);
-		} else if (!is_valid(obj)) {
+		} else if (!db->is_valid(obj)) {
 		    free_var(propname);
 		    free_var(obj);
 		    PUSH_ERROR(E_INVIND);
@@ -1574,8 +1574,8 @@ do {								\
 		    db_prop_handle h;
 		    int built_in;
 
-		    h = db_find_property(obj, propname.v.str, &prop);
-		    built_in = db_is_property_built_in(h);
+		    h = db->find_property(obj, propname.v.str, &prop);
+		    built_in = db->is_property_built_in(h);
 
 		    free_var(propname);
 		    free_var(obj);
@@ -1584,7 +1584,7 @@ do {								\
 			PUSH_ERROR(E_PROPNF);
 		    else if (built_in
 			 ? bi_prop_protected(built_in, RUN_ACTIV.progr)
-		      : !db_property_allows(h, RUN_ACTIV.progr, PF_READ))
+		      : !db->property_allows(h, RUN_ACTIV.progr, PF_READ))
 			PUSH_ERROR(E_PERM);
 		    else if (built_in)
 			PUSH(prop);	/* it's already freshly allocated */
@@ -1602,19 +1602,19 @@ do {								\
 		obj = NEXT_TOP_RT_VALUE;	/* should be an object */
 		if (!obj.is_object() || propname.type != TYPE_STR)
 		    PUSH_ERROR(E_TYPE);
-		else if (!is_valid(obj))
+		else if (!db->is_valid(obj))
 		    PUSH_ERROR(E_INVIND);
 		else {
 		    db_prop_handle h;
 		    int built_in;
 
-		    h = db_find_property(obj, propname.v.str, &prop);
-		    built_in = db_is_property_built_in(h);
+		    h = db->find_property(obj, propname.v.str, &prop);
+		    built_in = db->is_property_built_in(h);
 		    if (!h.ptr)
 			PUSH_ERROR(E_PROPNF);
 		    else if (built_in
 			 ? bi_prop_protected(built_in, RUN_ACTIV.progr)
-		      : !db_property_allows(h, RUN_ACTIV.progr, PF_READ))
+		      : !db->property_allows(h, RUN_ACTIV.progr, PF_READ))
 			PUSH_ERROR(E_PERM);
 		    else if (built_in)
 			PUSH(prop);	/* it's already freshly allocated */
@@ -1636,7 +1636,7 @@ do {								\
 		    free_var(propname);
 		    free_var(obj);
 		    PUSH_ERROR(E_TYPE);
-		} else if (!is_valid(obj)) {
+		} else if (!db->is_valid(obj)) {
 		    free_var(rhs);
 		    free_var(propname);
 		    free_var(obj);
@@ -1647,48 +1647,48 @@ do {								\
 		    enum error err = E_NONE;
 		    Objid progr = RUN_ACTIV.progr;
 
-		    h = db_find_property(obj, propname.v.str, 0);
-		    built_in = db_is_property_built_in(h);
+		    h = db->find_property(obj, propname.v.str, 0);
+		    built_in = db->is_property_built_in(h);
 		    if (!h.ptr)
 			err = E_PROPNF;
 		    else {
 			switch (built_in) {
 			case BP_NONE:	/* not a built-in property */
-			    if (!db_property_allows(h, progr, PF_WRITE))
+			    if (!db->property_allows(h, progr, PF_WRITE))
 				err = E_PERM;
 			    break;
 			case BP_NAME:
 			    if (rhs.type != TYPE_STR)
 				err = E_TYPE;
-			    else if (!is_wizard(progr) &&
-				     ((obj.is_obj() && is_user(obj.v.obj)) ||
+			    else if (!db->is_wizard(progr) &&
+				     ((obj.is_obj() && db->is_user(obj.v.obj)) ||
 				      bi_prop_protected(built_in, progr) ||
-				      progr != db_object_owner2(obj)))
+				      progr != db->object_owner2(obj)))
 				err = E_PERM;
 			    break;
 			case BP_OWNER:
 			    if (rhs.type != TYPE_OBJ)
 				err = E_TYPE;
-			    else if (!is_wizard(progr))
+			    else if (!db->is_wizard(progr))
 				err = E_PERM;
 			    break;
 			case BP_PROGRAMMER:
 			case BP_WIZARD:
-			    if (!is_wizard(progr))
+			    if (!db->is_wizard(progr))
 				err = E_PERM;
 			    else if (!obj.is_obj())
 				err = E_INVARG;
 			    else if (built_in == BP_WIZARD
-			     && !is_true(rhs) != !is_wizard(obj.v.obj)) {
+			     && !is_true(rhs) != !db->is_wizard(obj.v.obj)) {
 				/* Notify only on changes in state; the !'s above
 				 * serve to canonicalize the truth values.
 				 */
 				/* First make sure traceback will be accurate. */
 				STORE_STATE_VARIABLES();
 				applog(LOG_WARNING, "%sWIZARDED: #%d by programmer #%d\n",
-				      is_wizard(obj.v.obj) ? "DE" : "",
+				      db->is_wizard(obj.v.obj) ? "DE" : "",
 				      obj.v.obj, progr);
-				print_error_backtrace(is_wizard(obj.v.obj)
+				print_error_backtrace(db->is_wizard(obj.v.obj)
 						    ? "Wizard bit unset."
 						      : "Wizard bit set.",
 						      output_to_log);
@@ -1698,9 +1698,9 @@ do {								\
 			case BP_W:
 			case BP_F:
 			case BP_A:
-			    if (!is_wizard(progr) &&
+			    if (!db->is_wizard(progr) &&
 				(bi_prop_protected(built_in, progr) ||
-				 progr != db_object_owner2(obj)))
+				 progr != db->object_owner2(obj)))
 				err = E_PERM;
 			    break;
 			case BP_LOCATION:
@@ -1716,7 +1716,7 @@ do {								\
 		    free_var(obj);
 
 		    if (err == E_NONE) {
-			db_set_property_value(h, var_ref(rhs));
+			db->set_property_value(h, var_ref(rhs));
 			PUSH(rhs);
 		    } else {
 			free_var(rhs);
@@ -1764,7 +1764,7 @@ do {								\
 
 		if (args.type != TYPE_LIST || verb.type != TYPE_STR)
 		    err = E_TYPE;
-		else if (obj.is_object() && !is_valid(obj))
+		else if (obj.is_object() && !db->is_valid(obj))
 		    err = E_INVIND;
 		else {
 		    Objid recv = NOTHING;
@@ -1780,8 +1780,8 @@ do {								\
 
 #define		    MATCH_TYPE(t1, t2)						\
 			else if (obj.type == TYPE_##t1) {			\
-			    h = db_find_property(system, #t2 "_proto", &p);	\
-			    if (h.ptr && p.type == TYPE_OBJ && valid(p.v.obj))	\
+			    h = db->find_property(system, #t2 "_proto", &p);	\
+			    if (h.ptr && p.type == TYPE_OBJ && db->valid(p.v.obj))	\
 				recv = p.v.obj;					\
 			}
 		    if (obj.type == TYPE_ANON)
@@ -2692,7 +2692,7 @@ run_interpreter(char raise, enum error e,
 	Var handled, traceback;
 	int i;
 
-	h = db_find_callable_verb(Var::new_obj(SYSTEM_OBJECT), handler_verb_name);
+	h = db->find_callable_verb(Var::new_obj(SYSTEM_OBJECT), handler_verb_name);
 	if (do_db_tracebacks && h.ptr) {
 	    hret = do_server_verb_task(Var::new_obj(SYSTEM_OBJECT), handler_verb_name,
 				       var_ref(args), h,
@@ -2806,9 +2806,9 @@ do_server_verb_task(Var _this, const char *verb, Var args, db_verb_handle h,
 		    Objid player, const char *argstr, Var *result,
 		    int do_db_tracebacks)
 {
-    return do_server_program_task(_this, verb, args, db_verb_definer(h),
-				  db_verb_names(h), db_verb_program(h),
-				  db_verb_owner(h), db_verb_flags(h) & VF_DEBUG,
+    return do_server_program_task(_this, verb, args, db->verb_definer(h),
+				  db->verb_names(h), db->verb_program(h),
+				  db->verb_owner(h), db->verb_flags(h) & VF_DEBUG,
 				  player, argstr, result, do_db_tracebacks);
 }
 
@@ -2851,7 +2851,7 @@ do_server_program_task(Var _this, const char *verb, Var args, Var vloc,
 enum outcome
 do_input_task(Objid user, Parsed_Command * pc, Objid recv, db_verb_handle vh)
 {
-    Program *prog = db_verb_program(vh);
+    Program *prog = db->verb_program(vh);
     Var *env;
 
     check_activ_stack_size(current_max_stack_size());
@@ -2860,12 +2860,12 @@ do_input_task(Objid user, Parsed_Command * pc, Objid recv, db_verb_handle vh)
     RUN_ACTIV.rt_env = env = new_rt_env(prog->num_var_names);
     RUN_ACTIV._this = Var::new_obj(recv);
     RUN_ACTIV.player = user;
-    RUN_ACTIV.progr = db_verb_owner(vh);
+    RUN_ACTIV.progr = db->verb_owner(vh);
     RUN_ACTIV.recv = recv;
-    RUN_ACTIV.vloc = var_ref(db_verb_definer(vh));
+    RUN_ACTIV.vloc = var_ref(db->verb_definer(vh));
     RUN_ACTIV.verb = str_ref(pc->verb);
-    RUN_ACTIV.verbname = str_ref(db_verb_names(vh));
-    RUN_ACTIV.debug = (db_verb_flags(vh) & VF_DEBUG);
+    RUN_ACTIV.verbname = str_ref(db->verb_names(vh));
+    RUN_ACTIV.debug = (db->verb_flags(vh) & VF_DEBUG);
     fill_in_rt_consts(env, prog->version);
     set_rt_env_obj(env, SLOT_PLAYER, user);
     set_rt_env_obj(env, SLOT_CALLER, user);
@@ -3060,12 +3060,12 @@ bf_read(Var arglist, Byte next, void *vdata, Objid progr)
 
     /* Permissions checking */
     if (argc >= 1) {
-	if (!is_wizard(progr)
-	    && (!valid(connection)
-		|| progr != db_object_owner(connection)))
+	if (!db->is_wizard(progr)
+	    && (!db->valid(connection)
+		|| progr != db->object_owner(connection)))
 	    return make_error_pack(E_PERM);
     } else {
-	if (!is_wizard(progr)
+	if (!db->is_wizard(progr)
 	    || last_input_task_id(connection) != current_task_id)
 	    return make_error_pack(E_PERM);
     }
@@ -3107,12 +3107,12 @@ bf_read_http(Var arglist, Byte next, void *vdata, Objid progr)
 
     /* Permissions checking */
     if (argc > 1) {
-	if (!is_wizard(progr)
-	    && (!valid(connection)
-		|| progr != db_object_owner(connection)))
+	if (!db->is_wizard(progr)
+	    && (!db->valid(connection)
+		|| progr != db->object_owner(connection)))
 	    return make_error_pack(E_PERM);
     } else {
-	if (!is_wizard(progr)
+	if (!db->is_wizard(progr)
 	    || last_input_task_id(connection) != current_task_id)
 	    return make_error_pack(E_PERM);
     }
@@ -3162,7 +3162,7 @@ bf_set_task_perms(Var arglist, Byte next, void *vdata, Objid progr)
 
     free_var(arglist);
 
-    if (progr != oid && !is_wizard(progr))
+    if (progr != oid && !db->is_wizard(progr))
 	return make_error_pack(E_PERM);
 
     RUN_ACTIV.progr = oid;
@@ -3218,7 +3218,7 @@ bf_task_stack(Var arglist, Byte next, void *vdata, Objid progr)
     free_var(arglist);
     if (!the_vm)
 	return make_error_pack(E_INVARG);
-    if (!is_wizard(progr) && progr != owner)
+    if (!db->is_wizard(progr) && progr != owner)
 	return make_error_pack(E_PERM);
 
     return make_var_pack(make_stack_list(the_vm->activ_stack, 0,

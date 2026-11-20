@@ -118,7 +118,7 @@ typedef struct rbtrav rbtrav;
 #pragma pointer_size short
 #endif
 
-/* defined in db_private.h */
+/* defined by the database backend (see flatfile_db.h) */
 typedef struct Object Object;
 
 struct Var {

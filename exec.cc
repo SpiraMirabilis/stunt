@@ -406,7 +406,7 @@ bf_exec(Var arglist, Byte next, void *vdata, Objid progr)
     }
 
     /* check perms */
-    if (!is_wizard(progr)) {
+    if (!db->is_wizard(progr)) {
 	pack = make_error_pack(E_PERM);
 	goto free_in;
     }

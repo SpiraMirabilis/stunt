@@ -18,7 +18,7 @@
 #include "my-string.h"
 
 #include "config.h"
-#include "db.h"
+#include "database.h"
 #include "execute.h"
 #include "functions.h"
 #include "list.h"
@@ -60,15 +60,15 @@ bf_verbs(Var arglist, Byte next, void *vdata, Objid progr)
 
     if (!obj.is_object())
 	return make_error_pack(E_TYPE);
-    else if (!is_valid(obj))
+    else if (!db->is_valid(obj))
 	return make_error_pack(E_INVARG);
-    else if (!db_object_allows(obj, progr, FLAG_READ))
+    else if (!db->object_allows(obj, progr, FLAG_READ))
 	return make_error_pack(E_PERM);
     else {
 	struct verb_data d;
-	d.r = new_list(db_count_verbs(obj));
+	d.r = new_list(db->count_verbs(obj));
 	d.i = 0;
-	db_for_all_verbs(obj, add_to_list, &d);
+	db->for_all_verbs(obj, add_to_list, &d);
 
 	return make_var_pack(d.r);
     }
@@ -87,7 +87,7 @@ validate_verb_info(Var v, Objid * owner, unsigned *flags, const char **names)
 	return E_TYPE;
 
     *owner = v.v.list[1].v.obj;
-    if (!valid(*owner))
+    if (!db->valid(*owner))
 	return E_INVARG;
 
     for (*flags = 0, s = v.v.list[2].v.str; *s; s++) {
@@ -193,16 +193,16 @@ bf_add_verb(Var arglist, Byte next, void *vdata, Objid progr)
     else if (!obj.is_object()) {
 	free_str(names);
 	e = E_INVARG;
-    } else if (!is_valid(obj)) {
+    } else if (!db->is_valid(obj)) {
 	free_str(names);
 	e = E_INVARG;
-    } else if (!db_object_allows(obj, progr, FLAG_WRITE)
-	       || (progr != owner && !is_wizard(progr))) {
+    } else if (!db->object_allows(obj, progr, FLAG_WRITE)
+	       || (progr != owner && !db->is_wizard(progr))) {
 	free_str(names);
 	e = E_PERM;
     } else {
 	result.type = TYPE_INT;
-	result.v.num = db_add_verb(obj, names, owner, flags, dobj, prep, iobj);
+	result.v.num = db->add_verb(obj, names, owner, flags, dobj, prep, iobj);
     }
 
     free_var(arglist);
@@ -230,10 +230,10 @@ db_verb_handle
 find_described_verb(Var obj, Var desc)
 {
     if (desc.type == TYPE_INT)
-	return db_find_indexed_verb(obj, desc.v.num);
+	return db->find_indexed_verb(obj, desc.v.num);
     else {
 	int flag = server_flag_option("support_numeric_verbname_strings", 0);
-	return db_find_defined_verb(obj, desc.v.str, flag);
+	return db->find_defined_verb(obj, desc.v.str, flag);
     }
 }
 
@@ -249,14 +249,14 @@ bf_delete_verb(Var arglist, Byte next, void *vdata, Objid progr)
 	; /* e is already set */
     else if (!obj.is_object())
 	e = E_TYPE;
-    else if (!is_valid(obj))
+    else if (!db->is_valid(obj))
 	e = E_INVARG;
-    else if (!db_object_allows(obj, progr, FLAG_WRITE))
+    else if (!db->object_allows(obj, progr, FLAG_WRITE))
 	e = E_PERM;
     else {
 	h = find_described_verb(obj, desc);
 	if (h.ptr)
-	    db_delete_verb(h);
+	    db->delete_verb(h);
 	else
 	    e = E_VERBNF;
     }
@@ -284,7 +284,7 @@ bf_verb_info(Var arglist, Byte next, void *vdata, Objid progr)
 	free_var(arglist);
 	return make_error_pack(E_TYPE);
     } else if ((e = validate_verb_descriptor(desc)) != E_NONE
-	|| (e = E_INVARG, !is_valid(obj))) {
+	|| (e = E_INVARG, !db->is_valid(obj))) {
 	free_var(arglist);
 	return make_error_pack(e);
     }
@@ -293,15 +293,15 @@ bf_verb_info(Var arglist, Byte next, void *vdata, Objid progr)
 
     if (!h.ptr)
 	return make_error_pack(E_VERBNF);
-    else if (!db_verb_allows(h, progr, VF_READ))
+    else if (!db->verb_allows(h, progr, VF_READ))
 	return make_error_pack(E_PERM);
 
     r = new_list(3);
     r.v.list[1].type = TYPE_OBJ;
-    r.v.list[1].v.obj = db_verb_owner(h);
+    r.v.list[1].v.obj = db->verb_owner(h);
     r.v.list[2].type = TYPE_STR;
     s = perms;
-    flags = db_verb_flags(h);
+    flags = db->verb_flags(h);
     if (flags & VF_READ)
 	*s++ = 'r';
     if (flags & VF_WRITE)
@@ -313,7 +313,7 @@ bf_verb_info(Var arglist, Byte next, void *vdata, Objid progr)
     *s = '\0';
     r.v.list[2].v.str = str_dup(perms);
     r.v.list[3].type = TYPE_STR;
-    r.v.list[3].v.str = str_ref(db_verb_names(h));
+    r.v.list[3].v.str = str_ref(db->verb_names(h));
 
     return make_var_pack(r);
 }
@@ -334,7 +334,7 @@ bf_set_verb_info(Var arglist, Byte next, void *vdata, Objid progr)
 	; /* e is already set */
     else if (!obj.is_object())
 	e = E_TYPE;
-    else if (!is_valid(obj))
+    else if (!db->is_valid(obj))
 	e = E_INVARG;
     else
 	e = validate_verb_info(info, &new_owner, &new_flags, &new_names);
@@ -351,14 +351,14 @@ bf_set_verb_info(Var arglist, Byte next, void *vdata, Objid progr)
     if (!h.ptr) {
 	free_str(new_names);
 	return make_error_pack(E_VERBNF);
-    } else if (!db_verb_allows(h, progr, VF_WRITE)
-	       || (!is_wizard(progr) && db_verb_owner(h) != new_owner)) {
+    } else if (!db->verb_allows(h, progr, VF_WRITE)
+	       || (!db->is_wizard(progr) && db->verb_owner(h) != new_owner)) {
 	free_str(new_names);
 	return make_error_pack(E_PERM);
     }
-    db_set_verb_owner(h, new_owner);
-    db_set_verb_flags(h, new_flags);
-    db_set_verb_names(h, new_names);
+    db->set_verb_owner(h, new_owner);
+    db->set_verb_flags(h, new_flags);
+    db->set_verb_names(h, new_names);
 
     return no_var_pack();
 }
@@ -394,7 +394,7 @@ bf_verb_args(Var arglist, Byte next, void *vdata, Objid progr)
 	free_var(arglist);
 	return make_error_pack(E_TYPE);
     } if ((e = validate_verb_descriptor(desc)) != E_NONE
-	|| (e = E_INVARG, !is_valid(obj))) {
+	|| (e = E_INVARG, !db->is_valid(obj))) {
 	free_var(arglist);
 	return make_error_pack(e);
     }
@@ -403,10 +403,10 @@ bf_verb_args(Var arglist, Byte next, void *vdata, Objid progr)
 
     if (!h.ptr)
 	return make_error_pack(E_VERBNF);
-    else if (!db_verb_allows(h, progr, VF_READ))
+    else if (!db->verb_allows(h, progr, VF_READ))
 	return make_error_pack(E_PERM);
 
-    db_verb_arg_specs(h, &dobj, &prep, &iobj);
+    db->verb_arg_specs(h, &dobj, &prep, &iobj);
     r = new_list(3);
     r.v.list[1].type = TYPE_STR;
     r.v.list[1].v.str = unparse_arg_spec(dobj);
@@ -433,7 +433,7 @@ bf_set_verb_args(Var arglist, Byte next, void *vdata, Objid progr)
 	; /* e is already set */
     else if (!obj.is_object())
 	e = E_TYPE;
-    else if (!is_valid(obj))
+    else if (!db->is_valid(obj))
 	e = E_INVARG;
     else
 	e = validate_verb_args(args, &dobj, &prep, &iobj);
@@ -447,10 +447,10 @@ bf_set_verb_args(Var arglist, Byte next, void *vdata, Objid progr)
 
     if (!h.ptr)
 	return make_error_pack(E_VERBNF);
-    else if (!db_verb_allows(h, progr, VF_WRITE))
+    else if (!db->verb_allows(h, progr, VF_WRITE))
 	return make_error_pack(E_PERM);
 
-    db_set_verb_arg_specs(h, dobj, prep, iobj);
+    db->set_verb_arg_specs(h, dobj, prep, iobj);
 
     return no_var_pack();
 }
@@ -482,7 +482,7 @@ bf_verb_code(Var arglist, Byte next, void *vdata, Objid progr)
 	free_var(arglist);
 	return make_error_pack(E_TYPE);
     } else if ((e = validate_verb_descriptor(desc)) != E_NONE
-	|| (e = E_INVARG, !is_valid(obj))) {
+	|| (e = E_INVARG, !db->is_valid(obj))) {
 	free_var(arglist);
 	return make_error_pack(e);
     }
@@ -491,11 +491,11 @@ bf_verb_code(Var arglist, Byte next, void *vdata, Objid progr)
 
     if (!h.ptr)
 	return make_error_pack(E_VERBNF);
-    else if (!db_verb_allows(h, progr, VF_READ))
+    else if (!db->verb_allows(h, progr, VF_READ))
 	return make_error_pack(E_PERM);
 
     code = new_list(0);
-    unparse_program(db_verb_program(h), lister, &code, parens, indent,
+    unparse_program(db->verb_program(h), lister, &code, parens, indent,
 		    MAIN_VECTOR);
 
     return make_var_pack(code);
@@ -522,7 +522,7 @@ bf_set_verb_code(Var arglist, Byte next, void *vdata, Objid progr)
 	free_var(arglist);
 	return make_error_pack(E_TYPE);
     } else if ((e = validate_verb_descriptor(desc)) != E_NONE
-	|| (e = E_INVARG, !is_valid(obj))) {
+	|| (e = E_INVARG, !db->is_valid(obj))) {
 	free_var(arglist);
 	return make_error_pack(e);
     }
@@ -530,7 +530,7 @@ bf_set_verb_code(Var arglist, Byte next, void *vdata, Objid progr)
     if (!h.ptr) {
 	free_var(arglist);
 	return make_error_pack(E_VERBNF);
-    } else if (!is_programmer(progr) || !db_verb_allows(h, progr, VF_WRITE)) {
+    } else if (!db->is_programmer(progr) || !db->verb_allows(h, progr, VF_WRITE)) {
 	free_var(arglist);
 	return make_error_pack(E_PERM);
     }
@@ -539,7 +539,7 @@ bf_set_verb_code(Var arglist, Byte next, void *vdata, Objid progr)
 	if (task_timed_out)
 	    free_program(program);
 	else
-	    db_set_verb_program(h, program);
+	    db->set_verb_program(h, program);
     }
     free_var(arglist);
     return make_var_pack(errors);
@@ -554,23 +554,23 @@ bf_respond_to(Var arglist, Byte next, void *data, Objid progr)
     if (!object.is_object()) {
 	free_var(arglist);
 	return make_error_pack(E_TYPE);
-    } else if (!is_valid(object)) {
+    } else if (!db->is_valid(object)) {
 	free_var(arglist);
 	return make_error_pack(E_INVARG);
     }
 
-    db_verb_handle h = db_find_callable_verb(object, verb);
+    db_verb_handle h = db->find_callable_verb(object, verb);
 
     free_var(arglist);
 
     Var r;
 
     if (h.ptr) {
-	if (db_object_allows(object, progr, FLAG_READ)) {
+	if (db->object_allows(object, progr, FLAG_READ)) {
 	    r = new_list(2);
-	    r.v.list[1] = var_ref(db_verb_definer(h));
+	    r.v.list[1] = var_ref(db->verb_definer(h));
 	    r.v.list[2].type = TYPE_STR;
-	    r.v.list[2].v.str = str_ref(db_verb_names(h));
+	    r.v.list[2].v.str = str_ref(db->verb_names(h));
 	}
 	else {
 	    r = Var::new_int(1);
@@ -602,7 +602,7 @@ bf_eval(Var arglist, Byte next, void *data, Objid progr)
     package p;
     if (next == 1) {
 
-	if (!is_programmer(progr)) {
+	if (!db->is_programmer(progr)) {
 	    free_var(arglist);
 	    p = make_error_pack(E_PERM);
 	} else if (!all_strings(arglist)) {

@@ -219,7 +219,7 @@ call_bi_func(unsigned n, Var arglist, Byte func_pc,
 	    if (e == E_NONE)
 		return tail_call_pack();
 
-	    if (e == E_MAXREC || !is_wizard(progr)) {
+	    if (e == E_MAXREC || !db->is_wizard(progr)) {
 		free_var(arglist);
 		return make_error_pack(e == E_MAXREC ? e : E_PERM);
 	    }
@@ -485,7 +485,7 @@ bf_load_server_options(Var arglist, Byte next, void *vdata, Objid progr)
 {
     free_var(arglist);
 
-    if (!is_wizard(progr)) {
+    if (!db->is_wizard(progr)) {
 	return make_error_pack(E_PERM);
     }
     load_server_options();

@@ -59,8 +59,9 @@ CSRCS = http_parser.c regexpr.c yajl/yajl.c yajl/yajl_alloc.c \
 	crypt/crypt_gensalt.c sosemanuk.c linenoise.c
 
 CXXSRCS = ast.cc base64.cc code_gen.cc collection.cc crypto.cc \
-	db_file.cc dbio.cc db_objects.cc db_properties.cc \
-	db_verbs.cc decompile.cc preps.cc disassemble.cc eval_env.cc \
+	database.cc dbio.cc flatfile_db_dump.cc flatfile_db_objects.cc \
+	flatfile_db_properties.cc flatfile_db_verbs.cc decompile.cc \
+	preps.cc disassemble.cc eval_env.cc \
 	eval_vm.cc exec.cc execute.cc extensions.cc fileio.cc \
 	functions.cc garbage.cc json.cc keywords.cc list.cc log.cc \
 	map.cc match.cc name_lookup.cc network.cc net_mplex.cc \
@@ -80,7 +81,7 @@ OPT_CSRCS = $(OPT_NET_SRCS)
 YSRCS = parser.y
 
 HDRS = ast.h base64.h bf_register.h code_gen.h collection.h crypto.h \
-	db.h dbio.h db_private.h decompile.h db_tune.h disassemble.h \
+	database.h dbio.h decompile.h disassemble.h flatfile_db.h \
 	eval_env.h eval_vm.h exec.h execute.h functions.h garbage.h \
 	http_parser.h json.h keywords.h list.h log.h map.h match.h \
 	name_lookup.h network.h net_mplex.h net_multi.h net_proto.h \
@@ -373,120 +374,128 @@ sosemanuk.o: sosemanuk.c sosemanuk.h
 linenoise.o: linenoise.c linenoise.h
 ast.o: ast.cc my-string.h config.h ast.h parser.h program.h structures.h \
  my-stdio.h storage.h options.h version.h sym_table.h list.h streams.h \
- log.h utils.h execute.h db.h preps.h opcode.h parse_cmd.h
+ log.h utils.h execute.h database.h preps.h opcode.h parse_cmd.h
 base64.o: base64.cc base64.h functions.h my-stdio.h config.h execute.h \
- db.h preps.h program.h structures.h storage.h my-string.h options.h \
- version.h opcode.h parse_cmd.h log.h utils.h streams.h server.h \
- network.h
+ database.h preps.h program.h structures.h storage.h my-string.h \
+ options.h version.h list.h streams.h opcode.h parse_cmd.h log.h utils.h \
+ server.h network.h
 code_gen.o: code_gen.cc ast.h config.h parser.h program.h structures.h \
  my-stdio.h storage.h my-string.h options.h version.h sym_table.h \
- opcode.h server.h network.h db.h preps.h str_intern.h utils.h execute.h \
- parse_cmd.h streams.h my-stdlib.h
+ opcode.h server.h network.h database.h preps.h list.h streams.h \
+ str_intern.h utils.h execute.h parse_cmd.h my-stdlib.h
 collection.o: collection.cc bf_register.h collection.h structures.h \
  my-stdio.h config.h storage.h my-string.h options.h functions.h \
- execute.h db.h preps.h program.h version.h opcode.h parse_cmd.h list.h \
- streams.h map.h utils.h
-crypto.o: crypto.cc functions.h my-stdio.h config.h execute.h db.h \
+ execute.h database.h preps.h program.h version.h list.h streams.h \
+ opcode.h parse_cmd.h map.h utils.h
+crypto.o: crypto.cc functions.h my-stdio.h config.h execute.h database.h \
  preps.h program.h structures.h storage.h my-string.h options.h version.h \
- opcode.h parse_cmd.h crypto.h list.h streams.h nettle/hmac.h \
+ list.h streams.h opcode.h parse_cmd.h crypto.h nettle/hmac.h \
  nettle/nettle-meta.h nettle/nettle-types.h nettle/md5.h \
  nettle/ripemd160.h nettle/sha1.h nettle/sha2.h nettle/md5.h \
  nettle/ripemd160.h nettle/sha1.h nettle/sha2.h random.h server.h \
  network.h utils.h
-db_file.o: db_file.cc my-stat.h config.h my-unistd.h my-stdio.h \
- my-stdlib.h collection.h structures.h storage.h my-string.h options.h \
- db.h preps.h program.h version.h dbio.h streams.h db_private.h list.h \
- log.h server.h network.h str_intern.h tasks.h execute.h opcode.h \
- parse_cmd.h timers.h my-time.h utils.h
+database.o: database.cc my-string.h config.h database.h preps.h program.h \
+ structures.h my-stdio.h storage.h options.h version.h list.h streams.h \
+ flatfile_db.h
 dbio.o: dbio.cc my-ctype.h config.h my-stdarg.h my-stdio.h my-stdlib.h \
- db.h preps.h program.h structures.h storage.h my-string.h options.h \
- version.h dbio.h streams.h db_private.h list.h log.h map.h numbers.h \
+ database.h preps.h program.h structures.h storage.h my-string.h \
+ options.h version.h list.h streams.h dbio.h log.h map.h numbers.h \
  sosemanuk.h parser.h server.h network.h str_intern.h unparse.h
-db_objects.o: db_objects.cc my-string.h config.h db.h preps.h program.h \
- structures.h my-stdio.h storage.h options.h version.h dbio.h streams.h \
- db_private.h collection.h list.h server.h network.h utils.h execute.h \
- opcode.h parse_cmd.h xtrapbits.h
-db_properties.o: db_properties.cc collection.h structures.h my-stdio.h \
- config.h storage.h my-string.h options.h db.h preps.h program.h \
- version.h db_private.h list.h streams.h server.h network.h utils.h \
- execute.h opcode.h parse_cmd.h
-db_verbs.o: db_verbs.cc my-stdlib.h config.h my-string.h db.h preps.h \
- program.h structures.h my-stdio.h storage.h options.h version.h \
- db_private.h db_tune.h list.h streams.h log.h parse_cmd.h server.h \
- network.h utils.h execute.h opcode.h
+flatfile_db_dump.o: flatfile_db_dump.cc my-stat.h config.h my-unistd.h \
+ my-stdio.h my-stdlib.h collection.h structures.h storage.h my-string.h \
+ options.h dbio.h program.h version.h streams.h flatfile_db.h database.h \
+ preps.h list.h log.h server.h network.h str_intern.h tasks.h execute.h \
+ opcode.h parse_cmd.h timers.h my-time.h utils.h
+flatfile_db_objects.o: flatfile_db_objects.cc my-string.h config.h dbio.h \
+ my-stdio.h program.h structures.h storage.h options.h version.h \
+ streams.h flatfile_db.h database.h preps.h list.h collection.h server.h \
+ network.h utils.h execute.h opcode.h parse_cmd.h xtrapbits.h
+flatfile_db_properties.o: flatfile_db_properties.cc collection.h \
+ structures.h my-stdio.h config.h storage.h my-string.h options.h \
+ flatfile_db.h database.h preps.h program.h version.h list.h streams.h \
+ server.h network.h utils.h execute.h opcode.h parse_cmd.h
+flatfile_db_verbs.o: flatfile_db_verbs.cc my-stdlib.h config.h \
+ my-string.h flatfile_db.h my-stdio.h database.h preps.h program.h \
+ structures.h storage.h options.h version.h list.h streams.h log.h \
+ parse_cmd.h server.h network.h utils.h execute.h opcode.h
 decompile.o: decompile.cc ast.h config.h parser.h program.h structures.h \
  my-stdio.h storage.h my-string.h options.h version.h sym_table.h \
- decompile.h opcode.h server.h network.h db.h preps.h utils.h execute.h \
- parse_cmd.h streams.h
-preps.o: preps.cc my-stdlib.h config.h my-string.h parse_cmd.h db.h \
+ decompile.h opcode.h server.h network.h database.h preps.h list.h \
+ streams.h utils.h execute.h parse_cmd.h
+preps.o: preps.cc my-stdlib.h config.h my-string.h parse_cmd.h database.h \
  preps.h program.h structures.h my-stdio.h storage.h options.h version.h \
- utils.h execute.h opcode.h streams.h
-disassemble.o: disassemble.cc my-stdio.h config.h bf_register.h db.h \
- preps.h program.h structures.h storage.h my-string.h options.h version.h \
- functions.h execute.h opcode.h parse_cmd.h list.h streams.h unparse.h \
- utils.h verbs.h
+ list.h streams.h utils.h execute.h opcode.h
+disassemble.o: disassemble.cc my-stdio.h config.h bf_register.h \
+ database.h preps.h program.h structures.h storage.h my-string.h \
+ options.h version.h list.h streams.h functions.h execute.h opcode.h \
+ parse_cmd.h unparse.h utils.h verbs.h
 eval_env.o: eval_env.cc config.h eval_env.h structures.h my-stdio.h \
  storage.h my-string.h options.h version.h sym_table.h utils.h execute.h \
- db.h preps.h program.h opcode.h parse_cmd.h streams.h
+ database.h preps.h program.h list.h streams.h opcode.h parse_cmd.h
 eval_vm.o: eval_vm.cc config.h dbio.h my-stdio.h program.h structures.h \
  storage.h my-string.h options.h version.h streams.h decompile.h ast.h \
- parser.h sym_table.h eval_vm.h execute.h db.h preps.h opcode.h \
- parse_cmd.h log.h map.h tasks.h utils.h
+ parser.h sym_table.h eval_vm.h execute.h database.h preps.h list.h \
+ opcode.h parse_cmd.h log.h map.h tasks.h utils.h
 exec.o: exec.cc my-fcntl.h config.h my-signal.h my-stdlib.h my-string.h \
- my-unistd.h net_multi.h exec.h functions.h my-stdio.h execute.h db.h \
- preps.h program.h structures.h storage.h options.h version.h opcode.h \
- parse_cmd.h list.h streams.h log.h tasks.h utils.h
+ my-unistd.h net_multi.h exec.h functions.h my-stdio.h execute.h \
+ database.h preps.h program.h structures.h storage.h options.h version.h \
+ list.h streams.h opcode.h parse_cmd.h log.h tasks.h utils.h
 execute.o: execute.cc my-string.h config.h collection.h structures.h \
- my-stdio.h storage.h options.h db.h preps.h program.h version.h dbio.h \
- streams.h decompile.h ast.h parser.h sym_table.h eval_env.h eval_vm.h \
- execute.h opcode.h parse_cmd.h functions.h list.h log.h map.h numbers.h \
- sosemanuk.h server.h network.h tasks.h timers.h my-time.h utils.h
+ my-stdio.h storage.h options.h database.h preps.h program.h version.h \
+ list.h streams.h dbio.h decompile.h ast.h parser.h sym_table.h \
+ eval_env.h eval_vm.h execute.h opcode.h parse_cmd.h functions.h log.h \
+ map.h numbers.h sosemanuk.h server.h network.h tasks.h timers.h \
+ my-time.h utils.h
 extensions.o: extensions.cc bf_register.h functions.h my-stdio.h config.h \
- execute.h db.h preps.h program.h structures.h storage.h my-string.h \
- options.h version.h opcode.h parse_cmd.h db_tune.h utils.h streams.h
+ execute.h database.h preps.h program.h structures.h storage.h \
+ my-string.h options.h version.h list.h streams.h opcode.h parse_cmd.h \
+ utils.h
 fileio.o: fileio.cc my-stat.h config.h my-unistd.h my-ctype.h my-string.h \
  structures.h my-stdio.h storage.h options.h bf_register.h functions.h \
- execute.h db.h preps.h program.h version.h opcode.h parse_cmd.h list.h \
- streams.h utils.h server.h network.h tasks.h log.h fileio.h
+ execute.h database.h preps.h program.h version.h list.h streams.h \
+ opcode.h parse_cmd.h utils.h server.h network.h tasks.h log.h fileio.h
 functions.o: functions.cc my-stdarg.h config.h bf_register.h dbio.h \
  my-stdio.h program.h structures.h storage.h my-string.h options.h \
- version.h streams.h functions.h execute.h db.h preps.h opcode.h \
- parse_cmd.h list.h log.h map.h server.h network.h unparse.h utils.h
-garbage.o: garbage.cc functions.h my-stdio.h config.h execute.h db.h \
- preps.h program.h structures.h storage.h my-string.h options.h version.h \
- opcode.h parse_cmd.h garbage.h list.h streams.h log.h map.h server.h \
- network.h utils.h
+ version.h streams.h functions.h execute.h database.h preps.h list.h \
+ opcode.h parse_cmd.h log.h map.h server.h network.h unparse.h utils.h
+garbage.o: garbage.cc functions.h my-stdio.h config.h execute.h \
+ database.h preps.h program.h structures.h storage.h my-string.h \
+ options.h version.h list.h streams.h opcode.h parse_cmd.h garbage.h \
+ log.h map.h server.h network.h utils.h
 json.o: json.cc my-string.h config.h my-stdlib.h functions.h my-stdio.h \
- execute.h db.h preps.h program.h structures.h storage.h options.h \
- version.h opcode.h parse_cmd.h json.h yajl/yajl_parse.h \
- yajl/yajl_common.h yajl/yajl_lex.h yajl/yajl_gen.h list.h streams.h \
- map.h numbers.h sosemanuk.h server.h network.h unparse.h utils.h
+ execute.h database.h preps.h program.h structures.h storage.h options.h \
+ version.h list.h streams.h opcode.h parse_cmd.h json.h yajl/yajl_parse.h \
+ yajl/yajl_common.h yajl/yajl_lex.h yajl/yajl_gen.h map.h numbers.h \
+ sosemanuk.h server.h network.h unparse.h utils.h
 keywords.o: keywords.cc my-string.h config.h keywords.h structures.h \
  my-stdio.h storage.h options.h version.h tokens.h ast.h parser.h \
- program.h sym_table.h y.tab.h utils.h execute.h db.h preps.h opcode.h \
- parse_cmd.h streams.h
+ program.h sym_table.h y.tab.h utils.h execute.h database.h preps.h \
+ list.h streams.h opcode.h parse_cmd.h
 list.o: list.cc my-ctype.h config.h my-string.h bf_register.h \
  collection.h structures.h my-stdio.h storage.h options.h functions.h \
- execute.h db.h preps.h program.h version.h opcode.h parse_cmd.h list.h \
- streams.h log.h map.h pattern.h unparse.h utils.h server.h network.h
+ execute.h database.h preps.h program.h version.h list.h streams.h \
+ opcode.h parse_cmd.h log.h map.h pattern.h unparse.h utils.h server.h \
+ network.h
 log.o: log.cc my-stdarg.h config.h my-stdio.h my-string.h my-time.h \
- my-unistd.h bf_register.h functions.h execute.h db.h preps.h program.h \
- structures.h storage.h options.h version.h opcode.h parse_cmd.h log.h \
- streams.h utils.h
-map.o: map.cc my-string.h config.h functions.h my-stdio.h execute.h db.h \
- preps.h program.h structures.h storage.h options.h version.h opcode.h \
- parse_cmd.h list.h streams.h log.h map.h server.h network.h utils.h
-match.o: match.cc my-stdlib.h config.h my-string.h db.h preps.h program.h \
- structures.h my-stdio.h storage.h options.h version.h match.h \
- parse_cmd.h unparse.h utils.h execute.h opcode.h streams.h
+ my-unistd.h bf_register.h functions.h execute.h database.h preps.h \
+ program.h structures.h storage.h options.h version.h list.h streams.h \
+ opcode.h parse_cmd.h log.h utils.h
+map.o: map.cc my-string.h config.h functions.h my-stdio.h execute.h \
+ database.h preps.h program.h structures.h storage.h options.h version.h \
+ list.h streams.h opcode.h parse_cmd.h log.h map.h server.h network.h \
+ utils.h
+match.o: match.cc my-stdlib.h config.h my-string.h database.h preps.h \
+ program.h structures.h my-stdio.h storage.h options.h version.h list.h \
+ streams.h match.h parse_cmd.h unparse.h utils.h execute.h opcode.h
 name_lookup.o: name_lookup.cc options.h config.h my-signal.h my-stdlib.h \
  my-unistd.h my-inet.h my-in.h my-types.h my-socket.h my-wait.h \
  my-string.h log.h my-stdio.h structures.h storage.h server.h network.h \
- db.h preps.h program.h version.h timers.h my-time.h
+ database.h preps.h program.h version.h list.h streams.h timers.h \
+ my-time.h
 network.o: network.cc options.h config.h net_multi.cc my-ctype.h \
  my-fcntl.h my-ioctl.h my-signal.h my-stdio.h my-stdlib.h my-string.h \
  my-unistd.h list.h structures.h storage.h streams.h log.h net_mplex.h \
- net_multi.h net_proto.h network.h server.h db.h preps.h program.h \
+ net_multi.h net_proto.h network.h server.h database.h preps.h program.h \
  version.h timers.h my-time.h utils.h execute.h opcode.h parse_cmd.h
 net_mplex.o: net_mplex.cc options.h config.h net_mp_selct.cc my-string.h \
  my-sys-time.h my-types.h log.h my-stdio.h structures.h storage.h \
@@ -494,90 +503,93 @@ net_mplex.o: net_mplex.cc options.h config.h net_mp_selct.cc my-string.h \
 net_proto.o: net_proto.cc options.h config.h net_bsd_tcp.cc my-inet.h \
  my-in.h my-types.h my-socket.h my-stdlib.h my-string.h my-unistd.h \
  list.h structures.h my-stdio.h storage.h streams.h log.h name_lookup.h \
- net_proto.h server.h network.h db.h preps.h program.h version.h timers.h \
- my-time.h utils.h execute.h opcode.h parse_cmd.h net_tcp.cc
+ net_proto.h server.h network.h database.h preps.h program.h version.h \
+ timers.h my-time.h utils.h execute.h opcode.h parse_cmd.h net_tcp.cc
 numbers.o: numbers.cc my-math.h my-stdlib.h config.h my-string.h \
- my-time.h functions.h my-stdio.h execute.h db.h preps.h program.h \
- structures.h storage.h options.h version.h opcode.h parse_cmd.h log.h \
- random.h server.h network.h sosemanuk.h streams.h utils.h
+ my-time.h functions.h my-stdio.h execute.h database.h preps.h program.h \
+ structures.h storage.h options.h version.h list.h streams.h opcode.h \
+ parse_cmd.h log.h random.h server.h network.h sosemanuk.h utils.h
 objects.o: objects.cc collection.h structures.h my-stdio.h config.h \
- storage.h my-string.h options.h db.h preps.h program.h version.h dbio.h \
- streams.h execute.h opcode.h parse_cmd.h functions.h list.h numbers.h \
- sosemanuk.h quota.h server.h network.h utils.h
+ storage.h my-string.h options.h database.h preps.h program.h version.h \
+ list.h streams.h dbio.h execute.h opcode.h parse_cmd.h functions.h \
+ numbers.h sosemanuk.h quota.h server.h network.h utils.h
 parse_cmd.o: parse_cmd.cc my-ctype.h config.h my-stdio.h my-stdlib.h \
- my-string.h my-time.h db.h preps.h program.h structures.h storage.h \
- options.h version.h list.h streams.h match.h parse_cmd.h utils.h \
- execute.h opcode.h
+ my-string.h my-time.h database.h preps.h program.h structures.h \
+ storage.h options.h version.h list.h streams.h match.h parse_cmd.h \
+ utils.h execute.h opcode.h
 pattern.o: pattern.cc my-ctype.h config.h my-stdlib.h my-string.h \
  pattern.h storage.h options.h streams.h regexpr.h
 program.o: program.cc ast.h config.h parser.h program.h structures.h \
  my-stdio.h storage.h my-string.h options.h version.h sym_table.h list.h \
- streams.h server.h network.h db.h preps.h utils.h execute.h opcode.h \
- parse_cmd.h
-property.o: property.cc db.h config.h preps.h program.h structures.h \
- my-stdio.h storage.h my-string.h options.h version.h functions.h \
- execute.h opcode.h parse_cmd.h list.h streams.h utils.h
-quota.o: quota.cc config.h db.h preps.h program.h structures.h my-stdio.h \
- storage.h my-string.h options.h version.h quota.h
+ streams.h server.h network.h database.h preps.h utils.h execute.h \
+ opcode.h parse_cmd.h
+property.o: property.cc database.h config.h preps.h program.h \
+ structures.h my-stdio.h storage.h my-string.h options.h version.h list.h \
+ streams.h functions.h execute.h opcode.h parse_cmd.h utils.h
+quota.o: quota.cc config.h database.h preps.h program.h structures.h \
+ my-stdio.h storage.h my-string.h options.h version.h list.h streams.h \
+ quota.h
 server.o: server.cc my-types.h config.h my-signal.h my-stdarg.h \
- my-stdio.h my-stdlib.h my-string.h my-unistd.h my-wait.h db.h preps.h \
- program.h structures.h storage.h options.h version.h dbio.h streams.h \
- disassemble.h exec.h execute.h opcode.h parse_cmd.h functions.h \
- garbage.h list.h log.h nettle/sha2.h nettle/nettle-types.h network.h \
- server.h numbers.h sosemanuk.h parser.h quota.h random.h tasks.h \
- timers.h my-time.h unparse.h utils.h linenoise.h
+ my-stdio.h my-stdlib.h my-string.h my-unistd.h my-wait.h database.h \
+ preps.h program.h structures.h storage.h options.h version.h list.h \
+ streams.h dbio.h disassemble.h exec.h execute.h opcode.h parse_cmd.h \
+ functions.h garbage.h log.h nettle/sha2.h nettle/nettle-types.h \
+ network.h server.h numbers.h sosemanuk.h parser.h quota.h random.h \
+ tasks.h timers.h my-time.h unparse.h utils.h linenoise.h
 storage.o: storage.cc my-stdlib.h config.h list.h structures.h my-stdio.h \
- storage.h my-string.h options.h streams.h server.h network.h db.h \
+ storage.h my-string.h options.h streams.h server.h network.h database.h \
  preps.h program.h version.h utils.h execute.h opcode.h parse_cmd.h
 streams.o: streams.cc my-stdarg.h config.h my-string.h my-stdio.h log.h \
  structures.h storage.h options.h streams.h
 str_intern.o: str_intern.cc my-stdlib.h config.h log.h my-stdio.h \
  structures.h storage.h my-string.h options.h str_intern.h utils.h \
- execute.h db.h preps.h program.h version.h opcode.h parse_cmd.h \
- streams.h
+ execute.h database.h preps.h program.h version.h list.h streams.h \
+ opcode.h parse_cmd.h
 sym_table.o: sym_table.cc my-stdio.h config.h ast.h parser.h program.h \
  structures.h storage.h my-string.h options.h version.h sym_table.h log.h \
- utils.h execute.h db.h preps.h opcode.h parse_cmd.h streams.h
+ utils.h execute.h database.h preps.h list.h streams.h opcode.h \
+ parse_cmd.h
 system.o: system.cc my-stdlib.h config.h my-string.h functions.h \
- my-stdio.h execute.h db.h preps.h program.h structures.h storage.h \
- options.h version.h opcode.h parse_cmd.h streams.h utils.h system.h
-tasks.o: tasks.cc my-string.h config.h my-time.h db.h preps.h program.h \
- structures.h my-stdio.h storage.h options.h version.h dbio.h streams.h \
- decompile.h ast.h parser.h sym_table.h eval_env.h eval_vm.h execute.h \
- opcode.h parse_cmd.h functions.h http_parser.h list.h log.h map.h \
- match.h random.h server.h network.h tasks.h utils.h verbs.h
+ my-stdio.h execute.h database.h preps.h program.h structures.h storage.h \
+ options.h version.h list.h streams.h opcode.h parse_cmd.h utils.h \
+ system.h
+tasks.o: tasks.cc my-string.h config.h my-time.h database.h preps.h \
+ program.h structures.h my-stdio.h storage.h options.h version.h list.h \
+ streams.h dbio.h decompile.h ast.h parser.h sym_table.h eval_env.h \
+ eval_vm.h execute.h opcode.h parse_cmd.h functions.h http_parser.h log.h \
+ map.h match.h random.h server.h network.h tasks.h utils.h verbs.h
 timers.o: timers.cc my-signal.h config.h my-stdlib.h my-sys-time.h \
  options.h my-types.h my-time.h my-unistd.h timers.h
 unparse.o: unparse.cc my-ctype.h config.h my-stdio.h ast.h parser.h \
  program.h structures.h storage.h my-string.h options.h version.h \
- sym_table.h decompile.h functions.h execute.h db.h preps.h opcode.h \
- parse_cmd.h keywords.h list.h streams.h log.h unparse.h utils.h
-utils.o: utils.cc my-ctype.h config.h my-stdio.h my-string.h db.h preps.h \
- program.h structures.h storage.h options.h version.h dbio.h streams.h \
- garbage.h list.h log.h map.h match.h numbers.h sosemanuk.h quota.h \
- server.h network.h utils.h execute.h opcode.h parse_cmd.h
-verbs.o: verbs.cc my-string.h config.h db.h preps.h program.h \
- structures.h my-stdio.h storage.h options.h version.h execute.h opcode.h \
- parse_cmd.h functions.h list.h streams.h log.h match.h parser.h server.h \
- network.h unparse.h utils.h verbs.h
+ sym_table.h decompile.h functions.h execute.h database.h preps.h list.h \
+ streams.h opcode.h parse_cmd.h keywords.h log.h unparse.h utils.h
+utils.o: utils.cc my-ctype.h config.h my-stdio.h my-string.h database.h \
+ preps.h program.h structures.h storage.h options.h version.h list.h \
+ streams.h dbio.h garbage.h log.h map.h match.h numbers.h sosemanuk.h \
+ quota.h server.h network.h utils.h execute.h opcode.h parse_cmd.h
+verbs.o: verbs.cc my-string.h config.h database.h preps.h program.h \
+ structures.h my-stdio.h storage.h options.h version.h list.h streams.h \
+ execute.h opcode.h parse_cmd.h functions.h log.h match.h parser.h \
+ server.h network.h unparse.h utils.h verbs.h
 version.o: version.cc config.h version.h structures.h my-stdio.h \
- storage.h my-string.h options.h list.h streams.h utils.h execute.h db.h \
- preps.h program.h opcode.h parse_cmd.h server.h network.h version_src.h \
- version_options.h
+ storage.h my-string.h options.h list.h streams.h utils.h execute.h \
+ database.h preps.h program.h opcode.h parse_cmd.h server.h network.h \
+ version_src.h version_options.h
 moosql.o: moosql.cc moosql.h numbers.h sosemanuk.h structures.h \
  my-stdio.h config.h storage.h my-string.h options.h functions.h \
- execute.h db.h preps.h program.h version.h opcode.h parse_cmd.h utils.h \
- streams.h list.h map.h yajl/yajl_parse.h yajl/yajl_common.h \
+ execute.h database.h preps.h program.h version.h list.h streams.h \
+ opcode.h parse_cmd.h utils.h map.h yajl/yajl_parse.h yajl/yajl_common.h \
  yajl/yajl_lex.h json.h yajl/yajl_gen.h
 net_single.o: net_single.cc my-ctype.h config.h my-fcntl.h my-stdio.h \
  my-unistd.h log.h structures.h storage.h my-string.h options.h network.h \
- server.h db.h preps.h program.h version.h streams.h utils.h execute.h \
- opcode.h parse_cmd.h
+ server.h database.h preps.h program.h version.h list.h streams.h utils.h \
+ execute.h opcode.h parse_cmd.h
 net_multi.o: net_multi.cc my-ctype.h config.h my-fcntl.h my-ioctl.h \
  my-signal.h my-stdio.h my-stdlib.h my-string.h my-unistd.h list.h \
  structures.h storage.h options.h streams.h log.h net_mplex.h net_multi.h \
- net_proto.h network.h server.h db.h preps.h program.h version.h timers.h \
- my-time.h utils.h execute.h opcode.h parse_cmd.h
+ net_proto.h network.h server.h database.h preps.h program.h version.h \
+ timers.h my-time.h utils.h execute.h opcode.h parse_cmd.h
 net_mp_selct.o: net_mp_selct.cc my-string.h config.h my-sys-time.h \
  options.h my-types.h log.h my-stdio.h structures.h storage.h net_mplex.h
 net_mp_poll.o: net_mp_poll.cc my-poll.h config.h log.h my-stdio.h \
@@ -588,21 +600,22 @@ net_tcp.o: net_tcp.cc
 net_bsd_tcp.o: net_bsd_tcp.cc my-inet.h config.h my-in.h my-types.h \
  my-socket.h my-stdlib.h my-string.h my-unistd.h list.h structures.h \
  my-stdio.h storage.h options.h streams.h log.h name_lookup.h net_proto.h \
- server.h network.h db.h preps.h program.h version.h timers.h my-time.h \
- utils.h execute.h opcode.h parse_cmd.h net_tcp.cc
+ server.h network.h database.h preps.h program.h version.h timers.h \
+ my-time.h utils.h execute.h opcode.h parse_cmd.h net_tcp.cc
 net_bsd_lcl.o: net_bsd_lcl.cc my-socket.h config.h my-stdio.h my-string.h \
  my-unistd.h log.h structures.h storage.h options.h net_proto.h utils.h \
- execute.h db.h preps.h program.h version.h opcode.h parse_cmd.h \
- streams.h
+ execute.h database.h preps.h program.h version.h list.h streams.h \
+ opcode.h parse_cmd.h
 net_sysv_tcp.o: net_sysv_tcp.cc my-inet.h config.h my-fcntl.h my-in.h \
  my-types.h my-ioctl.h my-socket.h my-stdlib.h my-string.h my-stropts.h \
  my-tiuser.h my-unistd.h log.h my-stdio.h structures.h storage.h \
- options.h name_lookup.h net_proto.h server.h network.h db.h preps.h \
- program.h version.h streams.h timers.h my-time.h net_tcp.cc
+ options.h name_lookup.h net_proto.h server.h network.h database.h \
+ preps.h program.h version.h list.h streams.h timers.h my-time.h \
+ net_tcp.cc
 net_sysv_lcl.o: net_sysv_lcl.cc my-fcntl.h config.h my-stat.h my-stdio.h \
  my-stdlib.h my-unistd.h list.h structures.h storage.h my-string.h \
- options.h streams.h log.h net_multi.h net_proto.h utils.h execute.h db.h \
- preps.h program.h version.h opcode.h parse_cmd.h
+ options.h streams.h log.h net_multi.h net_proto.h utils.h execute.h \
+ database.h preps.h program.h version.h opcode.h parse_cmd.h
 client_bsd.o: client_bsd.c my-socket.h config.h my-stdio.h my-stdlib.h \
  my-string.h my-sys-time.h options.h my-types.h my-unistd.h
 client_sysv.o: client_sysv.c my-fcntl.h config.h my-signal.h my-stdio.h \

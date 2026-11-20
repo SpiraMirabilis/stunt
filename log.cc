@@ -194,7 +194,7 @@ add_command_to_history(Objid player, const char *command)
 static package
 bf_server_log(Var arglist, Byte next, void *vdata, Objid progr)
 {
-    if (!is_wizard(progr)) {
+    if (!db->is_wizard(progr)) {
 	free_var(arglist);
 	return make_error_pack(E_PERM);
     } else {

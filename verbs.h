@@ -15,7 +15,7 @@
     Pavel@Xerox.Com
  *****************************************************************************/
 
-#include "db.h"
+#include "database.h"
 #include "structures.h"
 
 extern enum error validate_verb_descriptor(Var desc);

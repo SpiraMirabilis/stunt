@@ -21,9 +21,8 @@
 #include "my-stdio.h"
 #include "my-stdlib.h"
 
-#include "db.h"
+#include "database.h"
 #include "dbio.h"
-#include "db_private.h"
 #include "list.h"
 #include "log.h"
 #include "map.h"
@@ -251,7 +250,7 @@ DbReader::read_var()
 	r = read_var();
 	break;
     case _TYPE_ANON:
-	r = db_read_anonymous(*this);
+	r = db->read_anonymous(*this);
 	break;
     default:
 	errlog("DBIO_READ_VAR: Unknown type (%d) at DB file pos. %ld\n",
@@ -426,7 +425,7 @@ DbWriter::write_var(Var v)
 	    write_var(v.v.list[i + 1]);
 	break;
     case TYPE_ANON:
-	db_write_anonymous(*this, v);
+	db->write_anonymous(*this, v);
 	break;
     default:
 	errlog("DBIO_WRITE_VAR: Unknown type (%d)\n", (int)v.type);

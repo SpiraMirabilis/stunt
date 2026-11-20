@@ -26,9 +26,8 @@
 
 #include "collection.h"
 #include "config.h"
-#include "db.h"
 #include "dbio.h"
-#include "db_private.h"
+#include "flatfile_db.h"
 #include "list.h"
 #include "log.h"
 #include "options.h"
@@ -41,8 +40,6 @@
 #include "utils.h"
 #include "version.h"
 
-static char *input_db_name, *dump_db_name;
-static int dump_generation = 0;
 static const char *header_format_string
   = "** LambdaMOO Database, Format Version %u **\n";
 
@@ -50,96 +47,71 @@ static const char *header_format_string
 
 /*********** Format version 4 support ***********/
 
-/*
- * This structure is compatible with the popular database format
- * version 4.
- */
-typedef struct Object4 {
-    Objid id;
-    Objid owner;
-    Objid location;
-    Objid contents;
-    Objid next;
 
-    Objid parent;
-    Objid child;
-    Objid sibling;
 
-    const char *name;
-    int flags;
-
-    Verbdef *verbdefs;
-    Proplist propdefs;
-    Pval *propval;
-} Object4;
-
-static Object4 **objects;
-static int num_objects = 0;
-static int max_objects = 0;
-
-static void
-dbv4_ensure_new_object(void)
+void
+FlatFileDatabase::dbv4_ensure_new_object(void)
 {
-    if (max_objects == 0) {
-	max_objects = 100;
-	objects = (Object4 **)mymalloc(max_objects * sizeof(Object4 *), M_OBJECT_TABLE);
+    if (v4_max_objects == 0) {
+	v4_max_objects = 100;
+	v4_objects = (Object4 **)mymalloc(v4_max_objects * sizeof(Object4 *), M_OBJECT_TABLE);
     }
-    if (num_objects >= max_objects) {
+    if (v4_num_objects >= v4_max_objects) {
 	int i;
 	Object4 **_new;
 
-	_new = (Object4 **)mymalloc(max_objects * 2 * sizeof(Object4 *), M_OBJECT_TABLE);
-	for (i = 0; i < max_objects; i++)
-	    _new[i] = objects[i];
-	myfree(objects, M_OBJECT_TABLE);
-	objects = _new;
-	max_objects *= 2;
+	_new = (Object4 **)mymalloc(v4_max_objects * 2 * sizeof(Object4 *), M_OBJECT_TABLE);
+	for (i = 0; i < v4_max_objects; i++)
+	    _new[i] = v4_objects[i];
+	myfree(v4_objects, M_OBJECT_TABLE);
+	v4_objects = _new;
+	v4_max_objects *= 2;
     }
 }
 
-static Object4 *
-dbv4_new_object(void)
+Object4 *
+FlatFileDatabase::dbv4_new_object(void)
 {
     Object4 *o;
 
     dbv4_ensure_new_object();
-    o = objects[num_objects] = (Object4 *)mymalloc(sizeof(Object4), M_OBJECT);
-    o->id = num_objects;
-    num_objects++;
+    o = v4_objects[v4_num_objects] = (Object4 *)mymalloc(sizeof(Object4), M_OBJECT);
+    o->id = v4_num_objects;
+    v4_num_objects++;
 
     return o;
 }
 
-static void
-dbv4_new_recycled_object(void)
+void
+FlatFileDatabase::dbv4_new_recycled_object(void)
 {
     dbv4_ensure_new_object();
-    objects[num_objects++] = 0;
+    v4_objects[v4_num_objects++] = 0;
 }
 
-static Object4 *
-dbv4_find_object(Objid oid)
+Object4 *
+FlatFileDatabase::dbv4_find_object(Objid oid)
 {
-    if (oid < 0 || oid >= num_objects)
+    if (oid < 0 || oid >= v4_num_objects)
 	return 0;
     else
-	return objects[oid];
+	return v4_objects[oid];
 }
 
-static int
-dbv4_valid(Objid oid)
+int
+FlatFileDatabase::dbv4_valid(Objid oid)
 {
     return dbv4_find_object(oid) != 0;
 }
 
-static Objid
-dbv4_last_used_objid(void)
+Objid
+FlatFileDatabase::dbv4_last_used_objid(void)
 {
-    return num_objects - 1;
+    return v4_num_objects - 1;
 }
 
-static int
-dbv4_count_properties(Objid oid)
+int
+FlatFileDatabase::dbv4_count_properties(Objid oid)
 {
     Object4 *o;
     int nprops = 0;
@@ -155,20 +127,20 @@ dbv4_count_properties(Objid oid)
  * the latest database version.  If that changes they will need to be
  * replaced.
  *
- * dbpriv_new_propdef
- * db_verb_definer
- * db_verb_names
- * db_set_verb_program
- * dbpriv_set_all_users
- * db_all_users
+ * priv_new_propdef
+ * verb_definer
+ * verb_names
+ * set_verb_program
+ * priv_set_all_users
+ * all_users
  * dbio_failed
  * DbReader / DbWriter
  */
 
 /*********** Verb and property I/O ***********/
 
-static void
-read_verbdef(DbReader& r, Verbdef * v)
+void
+FlatFileDatabase::read_verbdef(DbReader& r, Verbdef * v)
 {
     v->name = r.read_string_intern();
     v->owner = r.read_objid();
@@ -178,8 +150,8 @@ read_verbdef(DbReader& r, Verbdef * v)
     v->program = 0;
 }
 
-static void
-write_verbdef(DbWriter& w, Verbdef * v)
+void
+FlatFileDatabase::write_verbdef(DbWriter& w, Verbdef * v)
 {
     w.write_string(v->name);
     w.write_objid(v->owner);
@@ -187,29 +159,29 @@ write_verbdef(DbWriter& w, Verbdef * v)
     w.write_num(v->prep);
 }
 
-static Propdef
-read_propdef(DbReader& r)
+Propdef
+FlatFileDatabase::read_propdef(DbReader& r)
 {
     const char *name = r.read_string_intern();
-    return dbpriv_new_propdef(name);
+    return priv_new_propdef(name);
 }
 
-static void
-write_propdef(DbWriter& w, Propdef * p)
+void
+FlatFileDatabase::write_propdef(DbWriter& w, Propdef * p)
 {
     w.write_string(p->name);
 }
 
-static void
-read_propval(DbReader& r, Pval * p)
+void
+FlatFileDatabase::read_propval(DbReader& r, Pval * p)
 {
     p->var = r.read_var();
     p->owner = r.read_objid();
     p->perms = r.read_num();
 }
 
-static void
-write_propval(DbWriter& w, Pval * p)
+void
+FlatFileDatabase::write_propval(DbWriter& w, Pval * p)
 {
     w.write_var(p->var);
     w.write_objid(p->owner);
@@ -219,8 +191,8 @@ write_propval(DbWriter& w, Pval * p)
 
 /*********** Object I/O ***********/
 
-static int
-v4_read_object(DbReader& r)
+int
+FlatFileDatabase::v4_read_object(DbReader& r)
 {
     Objid oid;
     Object4 *o;
@@ -292,8 +264,8 @@ v4_read_object(DbReader& r)
     return 1;
 }
 
-static int
-ng_read_object(DbReader& r, int anonymous)
+int
+FlatFileDatabase::ng_read_object(DbReader& r, int anonymous)
 {
     Objid oid;
     Object *o;
@@ -307,22 +279,22 @@ ng_read_object(DbReader& r, int anonymous)
     r.read_line(s, sizeof(s));
 
     if (strcmp(s, " recycled\n") == 0) {
-	dbpriv_new_recycled_object();
+	priv_new_recycled_object();
 	return 1;
     } else if (strcmp(s, "\n") != 0)
 	return 0;
 
-    /* At the point at which we're reading anonymous objects, we know
+    /* At the point at which we're reading anonymous v4_objects, we know
      * we've already created all of the anonymous objects (they were
      * created from references in tasks, other objects or the list
      * of values pending finalization).
      */
     if (anonymous) {
-	o = dbpriv_find_object(oid);
+	o = priv_find_object(oid);
     }
     else {
-	o = dbpriv_new_object();
-	dbpriv_assign_nonce(o);
+	o = priv_new_object();
+	priv_assign_nonce(o);
     }
 
     o->name = r.read_string_intern();
@@ -374,55 +346,8 @@ ng_read_object(DbReader& r, int anonymous)
     return 1;
 }
 
-static void
-v4_write_object(DbWriter& w, Objid oid)
-{
-    Object4 *o;
-    Verbdef *v;
-    int i;
-    int nverbdefs, nprops;
-
-    if (!dbv4_valid(oid)) {
-	w.printf("#%d recycled\n", oid);
-	return;
-    }
-    o = dbv4_find_object(oid);
-
-    w.printf("#%d\n", oid);
-    w.write_string(o->name);
-    w.write_string("");	/* placeholder for old handles string */
-    w.write_num(o->flags);
-
-    w.write_objid(o->owner);
-
-    w.write_objid(o->location);
-    w.write_objid(o->contents);
-    w.write_objid(o->next);
-
-    w.write_objid(o->parent);
-    w.write_objid(o->child);
-    w.write_objid(o->sibling);
-
-    for (v = o->verbdefs, nverbdefs = 0; v; v = v->next)
-	nverbdefs++;
-
-    w.write_num(nverbdefs);
-    for (v = o->verbdefs; v; v = v->next)
-	write_verbdef(w, v);
-
-    w.write_num(o->propdefs.cur_length);
-    for (i = 0; i < o->propdefs.cur_length; i++)
-	write_propdef(w, &o->propdefs.l[i]);
-
-    nprops = dbv4_count_properties(oid);
-
-    w.write_num(nprops);
-    for (i = 0; i < nprops; i++)
-	write_propval(w, o->propval + i);
-}
-
-static void
-ng_write_object(DbWriter& w, Objid oid)
+void
+FlatFileDatabase::ng_write_object(DbWriter& w, Objid oid)
 {
     Object *o;
     Verbdef *v;
@@ -433,7 +358,7 @@ ng_write_object(DbWriter& w, Objid oid)
 	w.printf("#%d recycled\n", oid);
 	return;
     }
-    o = dbpriv_find_object(oid);
+    o = priv_find_object(oid);
 
     w.printf("#%d\n", oid);
     w.write_string(o->name);
@@ -467,8 +392,8 @@ ng_write_object(DbWriter& w, Objid oid)
 
 /*********** File-level Input ***********/
 
-static int
-v4_validate_hierarchies()
+int
+FlatFileDatabase::v4_validate_hierarchies()
 {
     Objid oid, log_oid;
     Objid size = dbv4_last_used_objid() + 1;
@@ -616,11 +541,11 @@ v4_validate_hierarchies()
     return !broken;
 }
 
-static int
-ng_validate_hierarchies()
+int
+FlatFileDatabase::ng_validate_hierarchies()
 {
     Objid oid, log_oid;
-    Objid size = db_last_used_objid() + 1;
+    Objid size = last_used_objid() + 1;
     int i, c;
     int broken = 0;
 
@@ -637,7 +562,7 @@ ng_validate_hierarchies()
 
     oklog("VALIDATE: Phase 1: Check for invalid objects ...\n");
     for (oid = 0, log_oid = PROGRESS_INTERVAL; oid < size; oid++) {
-	Object *o = dbpriv_find_object(oid);
+	Object *o = priv_find_object(oid);
 	MAYBE_LOG_PROGRESS;
 	if (o) {
 	    if (!is_obj_or_list_of_objs(o->parents)) {
@@ -666,7 +591,7 @@ ng_validate_hierarchies()
 		    Var tmp;						\
 		    FOR_EACH(tmp, o->field, i, c) {			\
 			if (tmp.v.obj != NOTHING			\
-			    && !dbpriv_find_object(tmp.v.obj)) {	\
+			    && !priv_find_object(tmp.v.obj)) {	\
 			    errlog("VALIDATE: #%d.%s = #%d <invalid> ... removed.\n", \
 			           oid, name, tmp);			\
 			    o->field = setremove(o->field, tmp);	\
@@ -675,7 +600,7 @@ ng_validate_hierarchies()
 		}							\
 		else {							\
 		    if (o->field.v.obj != NOTHING			\
-		        && !dbpriv_find_object(o->field.v.obj)) {	\
+		        && !priv_find_object(o->field.v.obj)) {	\
 			errlog("VALIDATE: #%d.%s = #%d <invalid> ... fixed.\n", \
 			       oid, name, o->field.v.obj);		\
 			o->field.v.obj = NOTHING;			\
@@ -699,7 +624,7 @@ ng_validate_hierarchies()
 
     oklog("VALIDATE: Phase 2: Check for cycles ...\n");
     for (oid = 0, log_oid = PROGRESS_INTERVAL; oid < size; oid++) {
-	Object *o = dbpriv_find_object(oid);
+	Object *o = priv_find_object(oid);
 	MAYBE_LOG_PROGRESS;
 	if (o) {
 #           define CHECK(start, func, name)				\
@@ -713,8 +638,8 @@ ng_validate_hierarchies()
 		free_var(all);						\
 	    }
 
-	    CHECK(Var::new_obj(oid), db_ancestors, "parent");
-	    CHECK(Var::new_obj(oid), db_all_locations, "location");
+	    CHECK(Var::new_obj(oid), ancestors, "parent");
+	    CHECK(Var::new_obj(oid), all_locations, "location");
 
 #	    undef CHECK
 	}
@@ -725,7 +650,7 @@ ng_validate_hierarchies()
 
     oklog("VALIDATE: Phase 3: Check for inconsistencies ...\n");
     for (oid = 0, log_oid = PROGRESS_INTERVAL; oid < size; oid++) {
-	Object *o = dbpriv_find_object(oid);
+	Object *o = priv_find_object(oid);
 	MAYBE_LOG_PROGRESS;
 	if (o) {
 #	    define CHECK(up, up_name, down, down_name)			\
@@ -736,7 +661,7 @@ ng_validate_hierarchies()
 		t1 = enlist_var(var_ref(o->up));			\
 		FOR_EACH(tmp, t1, i, c) {				\
 		    if (tmp.v.obj != NOTHING) {				\
-			Object *otmp = dbpriv_find_object(tmp.v.obj);	\
+			Object *otmp = priv_find_object(tmp.v.obj);	\
 			t2 = enlist_var(var_ref(otmp->down));		\
 			if (ismember(obj, t2, 1)) {			\
 			    free_var(t2);				\
@@ -770,8 +695,8 @@ ng_validate_hierarchies()
     return !broken;
 }
 
-static int
-v4_upgrade_objects()
+int
+FlatFileDatabase::v4_upgrade_objects()
 {
     Objid oid, log_oid;
     Objid size = dbv4_last_used_objid() + 1;
@@ -792,9 +717,9 @@ v4_upgrade_objects()
 
 	MAYBE_LOG_PROGRESS;
 	if (o) {
-	    Object *_new = dbpriv_new_object();
+	    Object *_new = priv_new_object();
 
-	    dbpriv_assign_nonce(_new);
+	    priv_assign_nonce(_new);
 
 	    _new->name = o->name;
 	    _new->flags = o->flags;
@@ -806,13 +731,13 @@ v4_upgrade_objects()
 	    _new->parents = var_dup(Var::new_obj(o->parent));
 
 	    _new->children = new_list(0);
-	    for (iter = o->child; iter != NOTHING; iter = objects[iter]->sibling)
+	    for (iter = o->child; iter != NOTHING; iter = v4_objects[iter]->sibling)
 		_new->children = listappend(_new->children, var_dup(Var::new_obj(iter)));
 
 	    _new->location = var_dup(Var::new_obj(o->location));
 
 	    _new->contents = new_list(0);
-	    for (iter = o->contents; iter != NOTHING; iter = objects[iter]->next)
+	    for (iter = o->contents; iter != NOTHING; iter = v4_objects[iter]->next)
 		_new->contents = listappend(_new->contents, var_dup(Var::new_obj(iter)));
 
 	    _new->propval = o->propval;
@@ -822,7 +747,7 @@ v4_upgrade_objects()
 	    _new->propdefs = o->propdefs;
 	}
 	else {
-	    dbpriv_new_recycled_object();
+	    priv_new_recycled_object();
 	}
     }
 
@@ -830,15 +755,15 @@ v4_upgrade_objects()
 #   undef MAYBE_LOG_PROGRESS
 
     for (oid = 0; oid < size; oid++) {
-	if (objects[oid]) {
-	    myfree(objects[oid], M_OBJECT);
-	    objects[oid] = 0;
+	if (v4_objects[oid]) {
+	    myfree(v4_objects[oid], M_OBJECT);
+	    v4_objects[oid] = 0;
 	}
     }
 
-    num_objects = 0;
-    max_objects = 0;
-    myfree(objects, M_OBJECT_TABLE);
+    v4_num_objects = 0;
+    v4_max_objects = 0;
+    myfree(v4_objects, M_OBJECT_TABLE);
 
     oklog("UPGRADING objects to new structure ... finished.\n");
     return 1;
@@ -853,14 +778,14 @@ fmt_verb_name(void *data)
     if (!s)
 	s = new_stream(40);
 
-    unparse_value(s, db_verb_definer(*h));
-    stream_printf(s, ":%s", db_verb_names(*h));
+    unparse_value(s, db->verb_definer(*h));
+    stream_printf(s, ":%s", db->verb_names(*h));
 
     return reset_stream(s);
 }
 
-static int
-read_db_file(DbReader& r)
+int
+FlatFileDatabase::read_db_file(DbReader& r)
 {
     Objid oid;
     int nobjs, nprogs, nusers;
@@ -906,7 +831,7 @@ read_db_file(DbReader& r)
 	user_list.v.list[i].type = TYPE_OBJ;
 	user_list.v.list[i].v.obj = r.read_objid();
     }
-    dbpriv_set_all_users(user_list);
+    priv_set_all_users(user_list);
 
     if (DBV_Anon <= r.version()) {
 	oklog("LOADING: Reading values pending finalization ...\n");
@@ -1015,7 +940,7 @@ read_db_file(DbReader& r)
 	    errlog("READ_DB_FILE: Verb for non-existant object: #%d:%d.\n", oid, vnum);
 	    return 0;
 	}
-	h = db_find_indexed_verb(Var::new_obj(oid), vnum + 1);	/* DB file is 0-based. */
+	h = find_indexed_verb(Var::new_obj(oid), vnum + 1);	/* DB file is 0-based. */
 	if (!h.ptr) {
 	    errlog("READ_DB_FILE: Unknown verb index: #%d:%d.\n", oid, vnum);
 	    return 0;
@@ -1025,7 +950,7 @@ read_db_file(DbReader& r)
 	    errlog("READ_DB_FILE: Unparsable program #%d:%d.\n", oid, vnum);
 	    return 0;
 	}
-	db_set_verb_program(h, program);
+	set_verb_program(h, program);
 	if (i % 5000 == 0 || i == nprogs)
 	    oklog("LOADING: Done reading %d verb programs ...\n", i);
     }
@@ -1044,8 +969,8 @@ read_db_file(DbReader& r)
 	}
     }
 
-    /* see db_objects.c */
-    dbpriv_after_load();
+    /* see flatfile_db_objects.cc */
+    priv_after_load();
 
     return 1;
 }
@@ -1053,11 +978,11 @@ read_db_file(DbReader& r)
 
 /*********** File-level Output ***********/
 
-static int
-write_db_file(DbWriter& w, const char *reason)
+int
+FlatFileDatabase::write_db_file(DbWriter& w, const char *reason)
 {
     Objid oid;
-    Objid last_oid = db_last_used_objid(), max_oid = -1;
+    Objid last_oid = last_used_objid(), max_oid = -1;
     int nprogs = 0;
     Verbdef *v;
     Var user_list;
@@ -1067,7 +992,7 @@ write_db_file(DbWriter& w, const char *reason)
     try {
 	w.printf(header_format_string, current_db_version);
 
-	user_list = db_all_users();
+	user_list = all_users();
 
 	w.printf("%d\n", listlength(user_list));
 
@@ -1093,14 +1018,14 @@ write_db_file(DbWriter& w, const char *reason)
 		    oklog("%s: Done writing %d objects ...\n", reason, oid + 1);
 	    }
 	    max_oid = last_oid;
-	    last_oid = db_last_used_objid();
+	    last_oid = last_used_objid();
 	}
 
 	w.printf("%d\n", 0);
 
 	for (oid = 0; oid <= max_oid; oid++) {
 	    if (valid(oid))
-		for (v = dbpriv_find_object(oid)->verbdefs; v; v = v->next)
+		for (v = priv_find_object(oid)->verbdefs; v; v = v->next)
 		    if (v->program)
 			nprogs++;
 	}
@@ -1111,7 +1036,7 @@ write_db_file(DbWriter& w, const char *reason)
 	for (i = 0, oid = 0; oid <= max_oid; oid++) {
 	    if (valid(oid)) {
 		int vcount = 0;
-		for (v = dbpriv_find_object(oid)->verbdefs; v; v = v->next) {
+		for (v = priv_find_object(oid)->verbdefs; v; v = v->next) {
 		    if (v->program) {
 			w.printf("#%d:%d\n", oid, vcount);
 			w.write_program(v->program);
@@ -1131,14 +1056,11 @@ write_db_file(DbWriter& w, const char *reason)
     return success;
 }
 
-typedef enum {
-    DUMP_SHUTDOWN, DUMP_CHECKPOINT, DUMP_PANIC
-} Dump_Reason;
-const char *reason_names[] =
+static const char *reason_names[] =
 {"DUMPING", "CHECKPOINTING", "PANIC-DUMPING"};
 
-static int
-dump_database(Dump_Reason reason)
+int
+FlatFileDatabase::dump_database(Dump_Reason reason)
 {
     Stream *s = new_stream(100);
     char *temp_name;
@@ -1230,15 +1152,14 @@ dump_database(Dump_Reason reason)
 /*********** External interface ***********/
 
 const char *
-db_usage_string(void)
+FlatFileDatabase::usage_string(void)
 {
     return "input-db-file output-db-file";
 }
 
-static FILE *input_db;
 
 int
-db_initialize(int *pargc, char ***pargv)
+FlatFileDatabase::initialize(int *pargc, char ***pargv)
 {
     FILE *f;
 
@@ -1261,7 +1182,7 @@ db_initialize(int *pargc, char ***pargv)
 }
 
 int
-db_load(void)
+FlatFileDatabase::load(void)
 {
     str_intern_open(0);
 
@@ -1281,7 +1202,7 @@ db_load(void)
 }
 
 int
-db_flush(enum db_flush_type type)
+FlatFileDatabase::flush(enum db_flush_type type)
 {
     int success = 0;
 
@@ -1304,7 +1225,7 @@ db_flush(enum db_flush_type type)
 }
 
 int32
-db_disk_size(void)
+FlatFileDatabase::disk_size(void)
 {
     struct stat st;
 
@@ -1316,7 +1237,7 @@ db_disk_size(void)
 }
 
 void
-db_shutdown()
+FlatFileDatabase::shutdown()
 {
     dump_database(DUMP_SHUTDOWN);
 

@@ -21,7 +21,7 @@
 #include "my-time.h"
 
 #include "config.h"
-#include "db.h"
+#include "database.h"
 #include "dbio.h"
 #include "decompile.h"
 #include "eval_env.h"
@@ -632,7 +632,7 @@ start_programming(tqueue * tq, char *argstr)
 
     if (h.ptr) {
 	tq->program_stream = new_stream(100);
-	tq->program_object = db_verb_definer(h).v.obj;
+	tq->program_object = db->verb_definer(h).v.obj;
 	tq->program_verb = str_dup(vname);
     }
 }
@@ -671,7 +671,7 @@ end_programming(tqueue * tq)
 {
     Objid player = tq->player;
 
-    if (!valid(tq->program_object))
+    if (!db->valid(tq->program_object))
 	notify(player, "That object appears to have disappeared ...");
     else {
 	db_verb_handle h;
@@ -698,7 +698,7 @@ end_programming(tqueue * tq)
 	    notify(player, buf);
 
 	    if (program) {
-		db_set_verb_program(h, program);
+		db->set_verb_program(h, program);
 		notify(player, "Verb programmed.");
 	    } else
 		notify(player, "Verb not programmed.");
@@ -724,10 +724,10 @@ set_delimiter(char **slot, const char *string)
 static int
 find_verb_on(Objid oid, Parsed_Command * pc, db_verb_handle * vh)
 {
-    if (!valid(oid))
+    if (!db->valid(oid))
 	return 0;
 
-    *vh = db_find_command_verb(oid, pc->verb,
+    *vh = db->find_command_verb(oid, pc->verb,
 			       (pc->dobj == oid ? ASPEC_THIS
 				: pc->dobj == NOTHING ? ASPEC_NONE
 				: ASPEC_ANY),
@@ -750,7 +750,7 @@ do_intrinsic_command(tqueue * tq, Parsed_Command * pc)
 	panic("Bad return value from icmd_index()");
 	break;
     case ICMD_PROGRAM:
-	if (!is_programmer(tq->player))
+	if (!db->is_programmer(tq->player))
 	    return 0;
 	if (pc->args.v.list[0].v.num != 1)
 	    notify(tq->player, "Usage:  .program object:verb");
@@ -796,8 +796,8 @@ do_command_task(tqueue * tq, char *command)
 	    return 0;
 
 	if (!do_intrinsic_command(tq, pc)) {
-	    Objid location = (valid(tq->player)
-			      ? db_object_location(tq->player)
+	    Objid location = (db->valid(tq->player)
+			      ? db->object_location(tq->player)
 			      : NOTHING);
 	    Objid _this;
 	    db_verb_handle vh;
@@ -818,13 +818,13 @@ do_command_task(tqueue * tq, char *command)
 		       || find_verb_on(_this = location, pc, &vh)
 		       || find_verb_on(_this = pc->dobj, pc, &vh)
 		       || find_verb_on(_this = pc->iobj, pc, &vh)
-		       || (valid(location)
+		       || (db->valid(location)
 			   && !server_int_option("player_huh", PLAYER_HUH)
-			   && (vh = db_find_callable_verb(Var::new_obj(_this = location), "huh"),
+			   && (vh = db->find_callable_verb(Var::new_obj(_this = location), "huh"),
 			       vh.ptr))
-		       || (valid(tq->player)
+		       || (db->valid(tq->player)
 			   && server_int_option("player_huh", PLAYER_HUH)
-			   && (vh = db_find_callable_verb(Var::new_obj(_this = tq->player), "huh"),
+			   && (vh = db->find_callable_verb(Var::new_obj(_this = tq->player), "huh"),
 			       vh.ptr))) {
 		do_input_task(tq->player, pc, _this, vh);
 	    } else {
@@ -852,7 +852,7 @@ do_login_task(tqueue * tq, char *command)
 {
     Var result;
     Var args;
-    Objid old_max_object = db_last_used_objid();
+    Objid old_max_object = db->last_used_objid();
 
     result.type = TYPE_INT;	/* In case #0:do_login_command does not exist
 				 * or does not immediately return.
@@ -866,7 +866,7 @@ do_login_task(tqueue * tq, char *command)
      * `do_login_command' already called the `switch_player' built-in
      * to log the connection in to a player.
      */
-    if (tq->connected && tq->player < 0 && result.type == TYPE_OBJ && is_user(result.v.obj)) {
+    if (tq->connected && tq->player < 0 && result.type == TYPE_OBJ && db->is_user(result.v.obj)) {
 	Objid new_player = result.v.obj;
 	Objid old_player = tq->player;
 	tqueue *dead_tq = find_tqueue(new_player, 0);
@@ -1184,8 +1184,8 @@ check_user_task_limit(Objid user)
     int limit = -1;
     Var v;
 
-    if (valid(user)
-	&& db_find_property(Var::new_obj(user), "queued_task_limit", &v).ptr
+    if (db->valid(user)
+	&& db->find_property(Var::new_obj(user), "queued_task_limit", &v).ptr
 	&& v.type == TYPE_INT)
 	limit = v.v.num;
 
@@ -1788,7 +1788,7 @@ run_server_task_setting_id(Objid player, Var what, const char *verb,
     if (task_id)
 	*task_id = current_task_id;
 
-    h = db_find_callable_verb(what, verb);
+    h = db->find_callable_verb(what, verb);
     if (h.ptr)
 	return do_server_verb_task(what, verb, args, h, player, argstr,
 				   result, 1/*traceback*/);
@@ -2117,7 +2117,7 @@ find_verb_for_programming(Objid player, const char *verbref,
     else
 	oid = match_object(player, obj);
 
-    if (!valid(oid)) {
+    if (!db->valid(oid)) {
 	switch (oid) {
 	case FAILED_MATCH:
 	    stream_printf(str, "I don't see \"%s\" here.", obj);
@@ -2140,14 +2140,14 @@ find_verb_for_programming(Objid player, const char *verbref,
 
     if (!h.ptr)
 	*message = "That object does not have that verb definition.";
-    else if (!db_verb_allows(h, player, VF_WRITE)
+    else if (!db->verb_allows(h, player, VF_WRITE)
 	     || (server_flag_option("protect_set_verb_code", 0)
-		 && !is_wizard(player))) {
+		 && !db->is_wizard(player))) {
 	*message = "Permission denied.";
 	h.ptr = 0;
     } else {
 	stream_printf(str, "Now programming %s:%s.  Use \".\" to end.",
-		      db_object_name(oid), db_verb_names(h));
+		      db->object_name(oid), db->verb_names(h));
 	*message = reset_stream(str);
     }
 
@@ -2377,7 +2377,7 @@ static package
 bf_queued_tasks(Var arglist, Byte next, void *vdata, Objid progr)
 {
     Var tasks;
-    int show_all = is_wizard(progr);
+    int show_all = db->is_wizard(progr);
     tqueue *tq;
     task *t;
     int i, count = 0;
@@ -2534,7 +2534,7 @@ killing_closure(vm the_vm, const char *status, void *data)
     struct kcl_data *kdata = (struct kcl_data *)data;
 
     if (the_vm->task_id == kdata->id) {
-	if (is_wizard(kdata->owner)
+	if (db->is_wizard(kdata->owner)
 	    || progr_of_cur_verb(the_vm) == kdata->owner) {
 	    free_vm(the_vm, 1);
 	    return TEA_KILL;
@@ -2565,7 +2565,7 @@ kill_task(int id, Objid owner)
 	else
 	    continue;
 
-	if (!is_wizard(owner) && owner != progr)
+	if (!db->is_wizard(owner) && owner != progr)
 	    return E_PERM;
 	tq = find_tqueue(progr, 0);
 	if (tq)
@@ -2577,7 +2577,7 @@ kill_task(int id, Objid owner)
 
     for (tq = idle_tqueues; tq; tq = tq->next) {
 	if (tq->reading && tq->reading_vm->task_id == id) {
-	    if (!is_wizard(owner) && owner != tq->player)
+	    if (!db->is_wizard(owner) && owner != tq->player)
 		return E_PERM;
 	    free_vm(tq->reading_vm, 1);
 	    tq->reading = 0;
@@ -2591,7 +2591,7 @@ kill_task(int id, Objid owner)
     for (tq = active_tqueues; tq; tq = tq->next) {
 
 	if (tq->reading && tq->reading_vm->task_id == id) {
-	    if (!is_wizard(owner) && owner != tq->player)
+	    if (!db->is_wizard(owner) && owner != tq->player)
 		return E_PERM;
 	    free_vm(tq->reading_vm, 1);
 	    tq->reading = 0;
@@ -2606,7 +2606,7 @@ kill_task(int id, Objid owner)
 	    if ((t->kind == TASK_FORKED && t->t.forked.id == id)
 		|| (t->kind == TASK_SUSPENDED
 		    && t->t.suspended.the_vm->task_id == id)) {
-		if (!is_wizard(owner) && owner != tq->player)
+		if (!db->is_wizard(owner) && owner != tq->player)
 		    return E_PERM;
 		*tt = t->next;
 		if (t->next == 0)
@@ -2669,7 +2669,7 @@ do_resume(int id, Var value, Objid progr)
 	else
 	    continue;
 
-	if (!is_wizard(progr) && progr != owner)
+	if (!db->is_wizard(progr) && progr != owner)
 	    return E_PERM;
 	t->t.suspended.start_time = time(0);	/* runnable now */
 	free_var(t->t.suspended.value);
@@ -2687,7 +2687,7 @@ do_resume(int id, Var value, Objid progr)
 
 	    if (t->kind == TASK_SUSPENDED
 		&& t->t.suspended.the_vm->task_id == id) {
-		if (!is_wizard(progr) && progr != tq->player)
+		if (!db->is_wizard(progr) && progr != tq->player)
 		    return E_PERM;
 		/* already resumed, but we have a new value for it */
 		free_var(t->t.suspended.value);
@@ -2725,7 +2725,7 @@ bf_output_delimiters(Var arglist, Byte next, void *vdata, Objid progr)
 
     free_var(arglist);
 
-    if (!is_wizard(progr) && progr != player)
+    if (!db->is_wizard(progr) && progr != player)
 	return make_error_pack(E_PERM);
     else {
 	const char *prefix, *suffix;
@@ -2761,7 +2761,7 @@ bf_force_input(Var arglist, Byte next, void *vdata, Objid progr)
 		    && is_true(arglist.v.list[3]));
     tqueue *tq;
 
-    if (!is_wizard(progr) && progr != conn) {
+    if (!db->is_wizard(progr) && progr != conn) {
 	free_var(arglist);
 	return make_error_pack(E_PERM);
     }
@@ -2779,7 +2779,7 @@ bf_flush_input(Var arglist, Byte next, void *vdata, Objid progr)
 			 && is_true(arglist.v.list[2]));
     tqueue *tq;
 
-    if (!is_wizard(progr) && progr != conn) {
+    if (!db->is_wizard(progr) && progr != conn) {
 	free_var(arglist);
 	return make_error_pack(E_PERM);
     }
@@ -2792,7 +2792,7 @@ bf_flush_input(Var arglist, Byte next, void *vdata, Objid progr)
 static package
 bf_set_task_local(Var arglist, Byte next, void *vdata, Objid progr)
 {				/* (ANY value) */
-    if (!is_wizard(progr)) {
+    if (!db->is_wizard(progr)) {
 	free_var(arglist);
 	return make_error_pack(E_PERM);
     }
@@ -2809,7 +2809,7 @@ bf_set_task_local(Var arglist, Byte next, void *vdata, Objid progr)
 static package
 bf_task_local(Var arglist, Byte next, void *vdata, Objid progr)
 {
-    if (!is_wizard(progr)) {
+    if (!db->is_wizard(progr)) {
 	free_var(arglist);
 	return make_error_pack(E_PERM);
     }
@@ -2834,7 +2834,7 @@ bf_switch_player(Var arglist, Byte next, void *vdata, Objid progr)
 
     free_var(arglist);
 
-    if (!is_wizard(progr))
+    if (!db->is_wizard(progr))
 	return make_error_pack(E_PERM);
 
     if (old_player == new_player)
@@ -2843,7 +2843,7 @@ bf_switch_player(Var arglist, Byte next, void *vdata, Objid progr)
     if (is_player_connected(old_player) == 0)
 	return make_error_pack(E_INVARG);
 
-    if (is_user(new_player) == 0)
+    if (db->is_user(new_player) == 0)
 	return make_error_pack(E_INVARG);
 
     tqueue *tq = find_tqueue(old_player, 0);

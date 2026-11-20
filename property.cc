@@ -15,7 +15,7 @@
     Pavel@Xerox.Com
  *****************************************************************************/
 
-#include "db.h"
+#include "database.h"
 #include "functions.h"
 #include "list.h"
 #include "storage.h"
@@ -47,15 +47,15 @@ bf_properties(Var arglist, Byte next, void *vdata, Objid progr)
 
     if (!obj.is_object())
 	return make_error_pack(E_TYPE);
-    else if (!is_valid(obj))
+    else if (!db->is_valid(obj))
 	return make_error_pack(E_INVARG);
-    else if (!db_object_allows(obj, progr, FLAG_READ))
+    else if (!db->object_allows(obj, progr, FLAG_READ))
 	return make_error_pack(E_PERM);
     else {
 	struct prop_data d;
-	d.r = new_list(db_count_propdefs(obj));
+	d.r = new_list(db->count_propdefs(obj));
 	d.i = 0;
-	db_for_all_propdefs(obj, add_to_list, &d);
+	db->for_all_propdefs(obj, add_to_list, &d);
 
 	return make_var_pack(d.r);
     }
@@ -75,24 +75,24 @@ bf_prop_info(Var arglist, Byte next, void *vdata, Objid progr)
 	free_var(arglist);
 	return make_error_pack(E_TYPE);
     }
-    else if (!is_valid(obj)) {
+    else if (!db->is_valid(obj)) {
 	free_var(arglist);
 	return make_error_pack(E_INVARG);
     }
-    h = db_find_property(obj, pname, 0);
+    h = db->find_property(obj, pname, 0);
     free_var(arglist);
 
-    if (!h.ptr || db_is_property_built_in(h))
+    if (!h.ptr || db->is_property_built_in(h))
 	return make_error_pack(E_PROPNF);
-    else if (!db_property_allows(h, progr, PF_READ))
+    else if (!db->property_allows(h, progr, PF_READ))
 	return make_error_pack(E_PERM);
 
     r = new_list(2);
     r.v.list[1].type = TYPE_OBJ;
-    r.v.list[1].v.obj = db_property_owner(h);
+    r.v.list[1].v.obj = db->property_owner(h);
     r.v.list[2].type = TYPE_STR;
     s = perms;
-    flags = db_property_flags(h);
+    flags = db->property_flags(h);
     if (flags & PF_READ)
 	*s++ = 'r';
     if (flags & PF_WRITE)
@@ -118,7 +118,7 @@ validate_prop_info(Var v, Objid * owner, unsigned *flags, const char **name)
 	return E_TYPE;
 
     *owner = v.v.list[1].v.obj;
-    if (!valid(*owner))
+    if (!db->valid(*owner))
 	return E_INVARG;
 
     for (*flags = 0, s = v.v.list[2].v.str; *s; s++) {
@@ -159,7 +159,7 @@ set_prop_info(Var obj, const char *pname, Var info, Objid progr)
 
     if (!obj.is_object())
 	e = E_TYPE;
-    else if (!is_valid(obj))
+    else if (!db->is_valid(obj))
 	e = E_INVARG;
     else
 	e = validate_prop_info(info, &new_owner, &new_flags, &new_name);
@@ -167,22 +167,22 @@ set_prop_info(Var obj, const char *pname, Var info, Objid progr)
     if (e != E_NONE)
 	return e;
 
-    h = db_find_property(obj, pname, 0);
+    h = db->find_property(obj, pname, 0);
 
-    if (!h.ptr || db_is_property_built_in(h))
+    if (!h.ptr || db->is_property_built_in(h))
 	return E_PROPNF;
-    else if (!db_property_allows(h, progr, PF_WRITE)
-	     || (!is_wizard(progr) && db_property_owner(h) != new_owner))
+    else if (!db->property_allows(h, progr, PF_WRITE)
+	     || (!db->is_wizard(progr) && db->property_owner(h) != new_owner))
 	return E_PERM;
 
     if (new_name) {
-	if (!db_rename_propdef(obj, pname, new_name))
+	if (!db->rename_propdef(obj, pname, new_name))
 	    return E_INVARG;
 
-	h = db_find_property(obj, new_name, 0);
+	h = db->find_property(obj, new_name, 0);
     }
-    db_set_property_owner(h, new_owner);
-    db_set_property_flags(h, new_flags);
+    db->set_property_owner(h, new_owner);
+    db->set_property_flags(h, new_flags);
 
     return E_NONE;
 }
@@ -219,12 +219,12 @@ bf_add_prop(Var arglist, Byte next, void *vdata, Objid progr)
 	; /* already failed */
     else if (new_name || !obj.is_object())
 	e = E_TYPE;
-    else if (!is_valid(obj))
+    else if (!db->is_valid(obj))
 	e = E_INVARG;
-    else if (!db_object_allows(obj, progr, FLAG_WRITE)
-	     || (progr != owner && !is_wizard(progr)))
+    else if (!db->object_allows(obj, progr, FLAG_WRITE)
+	     || (progr != owner && !db->is_wizard(progr)))
 	e = E_PERM;
-    else if (!db_add_propdef(obj, pname, value, owner, flags))
+    else if (!db->add_propdef(obj, pname, value, owner, flags))
 	e = E_INVARG;
 
     free_var(arglist);
@@ -244,11 +244,11 @@ bf_delete_prop(Var arglist, Byte next, void *vdata, Objid progr)
 
     if (!obj.is_object())
 	e = E_TYPE;
-    if (!is_valid(obj))
+    if (!db->is_valid(obj))
 	e = E_INVARG;
-    else if (!db_object_allows(obj, progr, FLAG_WRITE))
+    else if (!db->object_allows(obj, progr, FLAG_WRITE))
 	e = E_PERM;
-    else if (!db_delete_propdef(obj, pname))
+    else if (!db->delete_propdef(obj, pname))
 	e = E_PROPNF;
 
     free_var(arglist);
@@ -270,19 +270,19 @@ bf_clear_prop(Var arglist, Byte next, void *vdata, Objid progr)
 
     if (!obj.is_object())
 	e = E_TYPE;
-    else if (!is_valid(obj))
+    else if (!db->is_valid(obj))
 	e = E_INVARG;
     else {
-	h = db_find_property(obj, pname, 0);
+	h = db->find_property(obj, pname, 0);
 	if (!h.ptr)
 	    e = E_PROPNF;
-	else if (db_is_property_built_in(h) || !db_property_allows(h, progr, PF_WRITE))
+	else if (db->is_property_built_in(h) || !db->property_allows(h, progr, PF_WRITE))
 	    e = E_PERM;
-	else if (db_is_property_defined_on(h, obj))
+	else if (db->is_property_defined_on(h, obj))
 	    e = E_INVARG;
 	else {
 	    value.type = TYPE_CLEAR;
-	    db_set_property_value(h, value);
+	    db->set_property_value(h, value);
 	    e = E_NONE;
 	}
     }
@@ -306,17 +306,17 @@ bf_is_clear_prop(Var arglist, Byte next, void *vdata, Objid progr)
 
     if (!obj.is_object())
 	e = E_INVARG;
-    else if (!is_valid(obj))
+    else if (!db->is_valid(obj))
 	e = E_INVARG;
     else {
-	h = db_find_property(obj, pname, 0);
+	h = db->find_property(obj, pname, 0);
 	if (!h.ptr)
 	    e = E_PROPNF;
-	else if (!db_is_property_built_in(h) && !db_property_allows(h, progr, PF_READ))
+	else if (!db->is_property_built_in(h) && !db->property_allows(h, progr, PF_READ))
 	    e = E_PERM;
 	else {
 	    r.type = TYPE_INT;
-	    r.v.num = (!db_is_property_built_in(h) && db_property_value(h).type == TYPE_CLEAR);
+	    r.v.num = (!db->is_property_built_in(h) && db->property_value(h).type == TYPE_CLEAR);
 	    e = E_NONE;
 	}
     }

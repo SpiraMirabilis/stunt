@@ -19,7 +19,7 @@
 
 #include "bf_register.h"
 #include "config.h"
-#include "db.h"
+#include "database.h"
 #include "functions.h"
 #include "list.h"
 #include "opcode.h"
@@ -469,7 +469,7 @@ bf_disassemble(Var arglist, Byte next, void *vdata, Objid progr)
 	free_var(arglist);
 	return make_error_pack(E_TYPE);
     } else if ((e = validate_verb_descriptor(desc)) != E_NONE
-	|| (e = E_INVARG, !is_valid(obj))) {
+	|| (e = E_INVARG, !db->is_valid(obj))) {
 	free_var(arglist);
 	return make_error_pack(e);
     }
@@ -478,12 +478,12 @@ bf_disassemble(Var arglist, Byte next, void *vdata, Objid progr)
 
     if (!h.ptr)
 	return make_error_pack(E_VERBNF);
-    if (!db_verb_allows(h, progr, VF_READ))
+    if (!db->verb_allows(h, progr, VF_READ))
 	return make_error_pack(E_PERM);
 
     data.lines = 0;
     data.used = data.max = 0;
-    disassemble(db_verb_program(h), add_line, &data);
+    disassemble(db->verb_program(h), add_line, &data);
     r = new_list(data.used);
     for (i = 1; i <= data.used; i++) {
 	r.v.list[i].type = TYPE_STR;

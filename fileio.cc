@@ -294,7 +294,7 @@ package file_raise_notokfilename(const char *funcid, const char *pathname) {
  ***************************************************************/
 
 int file_verify_caller(Objid progr) {
-  return is_wizard(progr);
+  return db->is_wizard(progr);
 }
 
 int file_verify_path(const char *pathname) {

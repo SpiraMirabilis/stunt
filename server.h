@@ -158,7 +158,7 @@ class DbWriter;
 extern void write_values_pending_finalization(DbWriter&);
 extern int read_values_pending_finalization(DbReader&);
 
-#include "db.h"
+#include "database.h"
 
 /* Some server options are cached for performance reasons.
    Changes to cached options must be followed by load_server_options()

@@ -45,7 +45,7 @@ bf_getenv(Var arglist, Byte next, void *vdata, Objid progr)
 {
     package pack;
 
-    if (!is_wizard(progr)) {
+    if (!db->is_wizard(progr)) {
 	pack = make_error_pack(E_PERM);
     }
     else {

@@ -28,10 +28,10 @@ static MYSQL_CONN* newSqlConn(const Objid cid)
 	//the maximum number of SQL connections can be adjusted with a $server_options setting
 	Var serv_opts;
 	serv_opts = get_system_property("server_options");
-	if (serv_opts.type == TYPE_OBJ && valid(serv_opts.v.obj)) {
+	if (serv_opts.type == TYPE_OBJ && db->valid(serv_opts.v.obj)) {
 		Var value;
 		db_prop_handle h;
-		h = db_find_property(serv_opts, "max_mysql_connections", &value);
+		h = db->find_property(serv_opts, "max_mysql_connections", &value);
 		if (h.ptr) {
 			if (value.type == TYPE_INT)
 				maxConn = value.v.num;
@@ -441,7 +441,7 @@ static package bf_mysql_fields(Var arglist, Byte next, void *vdata, Objid progr)
 	Var r;
 	Objid oid = arglist.v.list[1].v.obj;
 	free_var(arglist);
-	if (!is_wizard(progr))
+	if (!db->is_wizard(progr))
 		return make_error_pack(E_PERM);
 	MYSQL_CONN *wrapper;
 	wrapper = resolve_mysql_connection(oid);
@@ -584,7 +584,7 @@ static package bf_mysql_status(Var arglist, Byte next, void *vdata, Objid progr)
 	Var r;
 	Objid oid = arglist.v.list[1].v.obj;
 	free_var(arglist);
-	if (!is_wizard(progr))
+	if (!db->is_wizard(progr))
 		return make_error_pack(E_PERM);
 	MYSQL_CONN *wrapper;
 	wrapper = resolve_mysql_connection(oid);
@@ -603,7 +603,7 @@ static package bf_mysql_status(Var arglist, Byte next, void *vdata, Objid progr)
 static package bf_mysql_connections(Var arglist, Byte next, void *vdata, Objid progr) {
 	Var r;
 	free_var(arglist);
-	if (!is_wizard(progr))
+	if (!db->is_wizard(progr))
 		return make_error_pack(E_PERM);
 	int count = 0;
 	int lcv = 0;
@@ -626,7 +626,7 @@ static package bf_mysql_close(Var arglist, Byte next, void *vdata, Objid progr) 
 	r.type = TYPE_INT;
 	free_var(arglist);
 	MYSQL_CONN *wrapper;
-	if (!is_wizard(progr))
+	if (!db->is_wizard(progr))
 		return make_error_pack(E_PERM);
 	wrapper = resolve_mysql_connection(oid);
 	if (wrapper == NULL) {
@@ -713,7 +713,7 @@ static package bf_mysql_next_row(Var arglist, Byte next, void *vdata, Objid prog
 	free_var(arglist);
 	int i;
 
-	if (!is_wizard(progr))
+	if (!db->is_wizard(progr))
 		return make_error_pack(E_PERM);
 
 	Var map;
@@ -767,7 +767,7 @@ static package bf_mysql_query(Var arglist, Byte next, void *vdata, Objid progr) 
 	MYSQL_CONN *wrapper;
 	MYSQL_RES *res_set;
 	int qOk = 0;
-	if (!is_wizard(progr)) {
+	if (!db->is_wizard(progr)) {
 		free_var(arglist);
 		return make_error_pack(E_PERM);
 	}
@@ -815,7 +815,7 @@ bf_mysql_connect(Var arglist, Byte next, void *vdata, Objid progr) {
 	Var r;
 	char error_string[MOOSQL_ERROR_LEN];
 	MYSQL_CONN *wrapper;
-	if (!is_wizard(progr)) {
+	if (!db->is_wizard(progr)) {
 		free_var(arglist);
 		return make_error_pack(E_PERM);
 	}
@@ -851,10 +851,10 @@ bf_mysql_connect(Var arglist, Byte next, void *vdata, Objid progr) {
 	// a MAP at this location: $server_options.default_mysql_options
 	Var serv_opts;
 	serv_opts = get_system_property("server_options");
-	if (serv_opts.type == TYPE_OBJ && valid(serv_opts.v.obj)) {
+	if (serv_opts.type == TYPE_OBJ && db->valid(serv_opts.v.obj)) {
 		Var value;
 		db_prop_handle h;
-		h = db_find_property(serv_opts, "default_mysql_options", &value);
+		h = db->find_property(serv_opts, "default_mysql_options", &value);
 		if (h.ptr) {
 			if (value.type == TYPE_MAP)
 				mapforeach(value, compare_options, (void *) wrapper);
@@ -925,7 +925,7 @@ static package bf_mysql_ping(Var arglist, Byte next, void *vdata, Objid progr) {
 	Var r;
 	Objid oid = arglist.v.list[1].v.obj;
 	free_var(arglist);
-	if (!is_wizard(progr))
+	if (!db->is_wizard(progr))
 		return make_error_pack(E_PERM);
 	MYSQL_CONN *wrapper;
 	wrapper = resolve_mysql_connection(oid);

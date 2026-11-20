@@ -22,9 +22,8 @@
 #include "my-string.h"
 
 #include "config.h"
-#include "db.h"
 #include "dbio.h"
-#include "db_private.h"
+#include "flatfile_db.h"
 #include "collection.h"
 #include "list.h"
 #include "program.h"
@@ -33,23 +32,12 @@
 #include "utils.h"
 #include "xtrapbits.h"
 
-static Object **objects;
-static int num_objects = 0;
-static int max_objects = 0;
-
-static unsigned int nonce = 0;
-
-static Var all_users;
-
-/* used in graph traversals */
-static unsigned char *bit_array;
-static size_t array_size = 0;
 
 
 /*********** Objects qua objects ***********/
 
 Object *
-dbpriv_find_object(Objid oid)
+FlatFileDatabase::priv_find_object(Objid oid)
 {
     if (oid < 0 || oid >= max_objects)
 	return 0;
@@ -58,33 +46,33 @@ dbpriv_find_object(Objid oid)
 }
 
 int
-valid(Objid oid)
+FlatFileDatabase::valid(Objid oid)
 {
-    return dbpriv_find_object(oid) != 0;
+    return priv_find_object(oid) != 0;
 }
 
 Objid
-db_last_used_objid(void)
+FlatFileDatabase::last_used_objid(void)
 {
     return num_objects - 1;
 }
 
 void
-db_reset_last_used_objid(void)
+FlatFileDatabase::reset_last_used_objid(void)
 {
     while (!objects[num_objects - 1])
 	num_objects--;
 }
 
 void
-db_set_last_used_objid(Objid oid)
+FlatFileDatabase::set_last_used_objid(Objid oid)
 {
     while (!objects[num_objects - 1] && num_objects > oid)
 	num_objects--;
 }
 
-static void
-extend(unsigned int new_objects)
+void
+FlatFileDatabase::extend(unsigned int new_objects)
 {
     int size;
 
@@ -119,38 +107,38 @@ extend(unsigned int new_objects)
     }
 }
 
-static void
-ensure_new_object(void)
+void
+FlatFileDatabase::ensure_new_object(void)
 {
     extend(num_objects + 1);
 }
 
 void
-dbpriv_assign_nonce(Object *o)
+FlatFileDatabase::priv_assign_nonce(Object *o)
 {
     o->nonce = nonce++;
 }
 
 void
-dbpriv_after_load(void)
+FlatFileDatabase::priv_after_load(void)
 {
     int i;
 
     for (i = num_objects; i < max_objects; i++) {
 	if (objects[i]) {
-	    dbpriv_assign_nonce(objects[i]);
+	    priv_assign_nonce(objects[i]);
 	    objects[i] = NULL;
 	}
     }
 }
 
-/* Both `dbpriv_new_object()' and `dbpriv_new_anonymous_object()'
+/* Both `priv_new_object()' and `priv_new_anonymous_object()'
  * allocate space for an `Object' and put the object into the array of
  * Objects.  The difference is the storage type used.  `M_ANON'
  * includes space for reference counts.
  */
 Object *
-dbpriv_new_object(void)
+FlatFileDatabase::priv_new_object(void)
 {
     Object *o;
 
@@ -163,7 +151,7 @@ dbpriv_new_object(void)
 }
 
 Object *
-dbpriv_new_anonymous_object(void)
+FlatFileDatabase::priv_new_anonymous_object(void)
 {
     Object *o;
 
@@ -176,14 +164,14 @@ dbpriv_new_anonymous_object(void)
 }
 
 void
-dbpriv_new_recycled_object(void)
+FlatFileDatabase::priv_new_recycled_object(void)
 {
     ensure_new_object();
     num_objects++;
 }
 
 void
-db_init_object(Object *o)
+FlatFileDatabase::priv_init_object(Object *o)
 {
     o->name = str_dup("");
     o->flags = 0;
@@ -205,24 +193,24 @@ db_init_object(Object *o)
 }
 
 Objid
-db_create_object(void)
+FlatFileDatabase::create_object(void)
 {
     Object *o;
 
-    o = dbpriv_new_object();
-    db_init_object(o);
+    o = priv_new_object();
+    priv_init_object(o);
 
     return o->id;
 }
 
 void
-db_destroy_object(Objid oid)
+FlatFileDatabase::destroy_object(Objid oid)
 {
-    Object *o = dbpriv_find_object(oid);
+    Object *o = priv_find_object(oid);
     Verbdef *v, *w;
     int i;
 
-    db_priv_affected_callable_verb_lookup();
+    priv_affected_callable_verb_lookup();
 
     if (!o)
 	panic("DB_DESTROY_OBJECT: Invalid object!");
@@ -245,7 +233,7 @@ db_destroy_object(Objid oid)
 
 	t.type = TYPE_OBJ;
 	t.v.obj = oid;
-	all_users = setremove(all_users, t);
+	all_users_list = setremove(all_users_list, t);
     }
     free_str(o->name);
 
@@ -275,7 +263,7 @@ db_destroy_object(Objid oid)
 }
 
 Var
-db_read_anonymous(DbReader& reader)
+FlatFileDatabase::read_anonymous(DbReader& reader)
 {
     Var r;
     int oid;
@@ -297,7 +285,7 @@ db_read_anonymous(DbReader& reader)
 	 */
 	int sav_objects = num_objects;
 	num_objects = oid;
-	dbpriv_new_anonymous_object();
+	priv_new_anonymous_object();
 	num_objects = sav_objects;
 	r.type = TYPE_ANON;
 	r.v.anon = objects[oid];
@@ -307,7 +295,7 @@ db_read_anonymous(DbReader& reader)
 }
 
 void
-db_write_anonymous(DbWriter& writer, Var v)
+FlatFileDatabase::write_anonymous(DbWriter& writer, Var v)
 {
     Objid oid;
     Object *o = (Object *)v.v.anon;
@@ -327,7 +315,7 @@ db_write_anonymous(DbWriter& writer, Var v)
 }
 
 Object *
-db_make_anonymous(Objid oid, Objid last)
+FlatFileDatabase::make_anonymous(Objid oid, Objid last)
 {
     Object *o = objects[oid];
     Var old_parents = o->parents;
@@ -344,7 +332,7 @@ db_make_anonymous(Objid oid, Objid last)
 	    objects[parent.v.obj]->children = setremove(objects[parent.v.obj]->children, me);
 
     objects[oid] = 0;
-    db_set_last_used_objid(last);
+    set_last_used_objid(last);
 
     o->id = NOTHING;
 
@@ -363,7 +351,7 @@ db_make_anonymous(Objid oid, Objid last)
 }
 
 void
-db_destroy_anonymous_object(void *obj)
+FlatFileDatabase::destroy_anonymous_object(void *obj)
 {
     Object *o = (Object *)obj;
     Verbdef *v, *w;
@@ -392,7 +380,7 @@ db_destroy_anonymous_object(void *obj)
 	myfree(v, M_VERBDEF);
     }
 
-    dbpriv_set_object_flag(o, FLAG_INVALID);
+    priv_set_object_flag(o, FLAG_INVALID);
 
     /* Since this object could possibly be the root of a cycle, final
      * destruction is handled in the garbage collector if garbage
@@ -402,7 +390,7 @@ db_destroy_anonymous_object(void *obj)
 }
 
 int
-parents_ok(Object *o)
+FlatFileDatabase::parents_ok(Object *o)
 {
     if (TYPE_LIST == o->parents.type) {
 	Var parent;
@@ -410,7 +398,7 @@ parents_ok(Object *o)
 	FOR_EACH(parent, o->parents, i, c) {
 	    Objid oid = parent.v.obj;
 	    if (!valid(oid) || objects[oid]->nonce > o->nonce) {
-		dbpriv_set_object_flag(o, FLAG_INVALID);
+		priv_set_object_flag(o, FLAG_INVALID);
 		return 0;
 	    }
 	}
@@ -418,7 +406,7 @@ parents_ok(Object *o)
     else {
 	Objid oid = o->parents.v.obj;
 	if (NOTHING != oid && (!valid(oid) || objects[oid]->nonce > o->nonce)) {
-	    dbpriv_set_object_flag(o, FLAG_INVALID);
+	    priv_set_object_flag(o, FLAG_INVALID);
 	    return 0;
 	}
     }
@@ -427,15 +415,15 @@ parents_ok(Object *o)
 }
 
 int
-anon_valid(Object *o)
+FlatFileDatabase::anon_valid(Object *o)
 {
     return o
-           && !dbpriv_object_has_flag(o, FLAG_INVALID)
+           && !priv_object_has_flag(o, FLAG_INVALID)
            && parents_ok(o);
 }
 
 int
-is_valid(Var obj)
+FlatFileDatabase::is_valid(Var obj)
 {
     return (TYPE_ANON == obj.type) ?
            anon_valid(obj.v.anon) :
@@ -443,7 +431,7 @@ is_valid(Var obj)
 }
 
 Objid
-db_renumber_object(Objid old)
+FlatFileDatabase::renumber_object(Objid old)
 {
     Objid _new;
     Object *o;
@@ -497,9 +485,9 @@ db_renumber_object(Objid old)
 	    if (is_user(_new)) {
 		int i;
 
-		for (i = 1; i <= all_users.v.list[0].v.num; i++)
-		    if (all_users.v.list[i].v.obj == old) {
-			all_users.v.list[i].v.obj = _new;
+		for (i = 1; i <= all_users_list.v.list[0].v.num; i++)
+		    if (all_users_list.v.list[i].v.obj == old) {
+			all_users_list.v.list[i].v.obj = _new;
 			break;
 		    }
 	    }
@@ -546,9 +534,9 @@ db_renumber_object(Objid old)
 }
 
 int
-db_object_bytes(Var obj)
+FlatFileDatabase::object_bytes(Var obj)
 {
-    Object *o = dbpriv_dereference(obj);
+    Object *o = priv_dereference(obj);
     int i, len, count;
     Verbdef *v;
 
@@ -595,8 +583,8 @@ db_object_bytes(Var obj)
 
 #define DEFUNC(name, field)						\
 									\
-static int								\
-db1_count_##name(Object *o)						\
+int									\
+FlatFileDatabase::db1_count_##name(Object *o)						\
 {									\
     int i, c, n = 0;							\
     Var tmp, field = enlist_var(var_ref(o->field));			\
@@ -607,7 +595,7 @@ db1_count_##name(Object *o)						\
 	if (valid(oid = tmp.v.obj)) {					\
 	    if (bit_is_false(bit_array, oid)) {				\
 		bit_true(bit_array, oid);				\
-		o2 = dbpriv_find_object(oid);				\
+		o2 = priv_find_object(oid);				\
 		n += db1_count_##name(o2) + 1;				\
 	    }								\
 	}								\
@@ -618,8 +606,8 @@ db1_count_##name(Object *o)						\
     return n;								\
 }									\
 									\
-static void								\
-db2_add_##name(Object *o, Var *plist, int *px)				\
+void									\
+FlatFileDatabase::db2_add_##name(Object *o, Var *plist, int *px)				\
 {									\
     int i, c;								\
     Var tmp, field = enlist_var(var_ref(o->field));			\
@@ -633,7 +621,7 @@ db2_add_##name(Object *o, Var *plist, int *px)				\
 		++(*px);						\
 		plist->v.list[*px].type = TYPE_OBJ;			\
 		plist->v.list[*px].v.obj = oid;				\
-		o2 = dbpriv_find_object(oid);				\
+		o2 = priv_find_object(oid);				\
 		db2_add_##name(o2, plist, px);				\
 	    }								\
 	}								\
@@ -643,13 +631,13 @@ db2_add_##name(Object *o, Var *plist, int *px)				\
 }									\
 									\
 Var									\
-db_##name(Var obj, bool full)						\
+FlatFileDatabase::name(Var obj, bool full)						\
 {									\
     Object *o;								\
     int n, i = 0;							\
     Var list;								\
 									\
-    o = dbpriv_dereference(obj);					\
+    o = priv_dereference(obj);					\
     if ((o->field.type == TYPE_OBJ && o->field.v.obj == NOTHING) ||	\
 	(o->field.type == TYPE_LIST && listlength(o->field) == 0))	\
 	return full ? enlist_var(var_ref(obj)) : new_list(0);		\
@@ -685,85 +673,85 @@ DEFUNC(all_contents, contents);
 /*********** Object attributes ***********/
 
 Objid
-db_object_owner2(Var obj)
+FlatFileDatabase::object_owner2(Var obj)
 {
     return (TYPE_ANON == obj.type) ?
-           dbpriv_object_owner(obj.v.anon) :
-           db_object_owner(obj.v.obj);
+           priv_object_owner(obj.v.anon) :
+           object_owner(obj.v.obj);
 }
 
 Var
-db_object_parents2(Var obj)
+FlatFileDatabase::object_parents2(Var obj)
 {
     return (TYPE_ANON == obj.type) ?
-           dbpriv_object_parents(obj.v.anon) :
-           db_object_parents(obj.v.obj);
+           priv_object_parents(obj.v.anon) :
+           object_parents(obj.v.obj);
 }
 
 Var
-db_object_children2(Var obj)
+FlatFileDatabase::object_children2(Var obj)
 {
     return (TYPE_ANON == obj.type) ?
-           dbpriv_object_children(obj.v.anon) :
-           db_object_children(obj.v.obj);
+           priv_object_children(obj.v.anon) :
+           object_children(obj.v.obj);
 }
 
 int
-db_object_has_flag2(Var obj, db_object_flag f)
+FlatFileDatabase::object_has_flag2(Var obj, db_object_flag f)
 {
     return (TYPE_ANON == obj.type) ?
-            dbpriv_object_has_flag(obj.v.anon, f) :
-            db_object_has_flag(obj.v.obj, f);
+            priv_object_has_flag(obj.v.anon, f) :
+            object_has_flag(obj.v.obj, f);
 }
 
 void
-db_set_object_flag2(Var obj, db_object_flag f)
+FlatFileDatabase::set_object_flag2(Var obj, db_object_flag f)
 {
     (TYPE_ANON == obj.type) ?
-      dbpriv_set_object_flag(obj.v.anon, f) :
-      db_set_object_flag(obj.v.obj, f);
+      priv_set_object_flag(obj.v.anon, f) :
+      set_object_flag(obj.v.obj, f);
 }
 
 void
-db_clear_object_flag2(Var obj, db_object_flag f)
+FlatFileDatabase::clear_object_flag2(Var obj, db_object_flag f)
 {
     (TYPE_ANON == obj.type) ?
-      dbpriv_clear_object_flag(obj.v.anon, f) :
-      db_clear_object_flag(obj.v.obj, f);
+      priv_clear_object_flag(obj.v.anon, f) :
+      clear_object_flag(obj.v.obj, f);
 }
 
 Objid
-dbpriv_object_owner(Object *o)
+FlatFileDatabase::priv_object_owner(Object *o)
 {
     return o->owner;
 }
 
 void
-dbpriv_set_object_owner(Object *o, Objid owner)
+FlatFileDatabase::priv_set_object_owner(Object *o, Objid owner)
 {
     o->owner = owner;
 }
 
 Objid
-db_object_owner(Objid oid)
+FlatFileDatabase::object_owner(Objid oid)
 {
-    return dbpriv_object_owner(objects[oid]);
+    return priv_object_owner(objects[oid]);
 }
 
 void
-db_set_object_owner(Objid oid, Objid owner)
+FlatFileDatabase::set_object_owner(Objid oid, Objid owner)
 {
-    dbpriv_set_object_owner(objects[oid], owner);
+    priv_set_object_owner(objects[oid], owner);
 }
 
 const char *
-dbpriv_object_name(Object *o)
+FlatFileDatabase::priv_object_name(Object *o)
 {
     return o->name;
 }
 
 void
-dbpriv_set_object_name(Object *o, const char *name)
+FlatFileDatabase::priv_set_object_name(Object *o, const char *name)
 {
     if (o->name)
 	free_str(o->name);
@@ -771,51 +759,51 @@ dbpriv_set_object_name(Object *o, const char *name)
 }
 
 const char *
-db_object_name(Objid oid)
+FlatFileDatabase::object_name(Objid oid)
 {
-    return dbpriv_object_name(objects[oid]);
+    return priv_object_name(objects[oid]);
 }
 
 void
-db_set_object_name(Objid oid, const char *name)
+FlatFileDatabase::set_object_name(Objid oid, const char *name)
 {
-    dbpriv_set_object_name(objects[oid], name);
+    priv_set_object_name(objects[oid], name);
 }
 
 Var
-dbpriv_object_parents(Object *o)
+FlatFileDatabase::priv_object_parents(Object *o)
 {
     return o->parents;
 }
 
 Var
-dbpriv_object_children(Object *o)
+FlatFileDatabase::priv_object_children(Object *o)
 {
     return o->children;
 }
 
 Var
-db_object_parents(Objid oid)
+FlatFileDatabase::object_parents(Objid oid)
 {
-    return dbpriv_object_parents(objects[oid]);
+    return priv_object_parents(objects[oid]);
 }
 
 Var
-db_object_children(Objid oid)
+FlatFileDatabase::object_children(Objid oid)
 {
-    return dbpriv_object_children(objects[oid]);
+    return priv_object_children(objects[oid]);
 }
 
 int
-db_count_children(Objid oid)
+FlatFileDatabase::count_children(Objid oid)
 {
     return listlength(objects[oid]->children);
 }
 
 int
-db_for_all_children(Objid oid, int (*func) (void *, Objid), void *data)
+FlatFileDatabase::for_all_children(Objid oid, int (*func) (void *, Objid), void *data)
 {
-    int i, c = db_count_children(oid);
+    int i, c = count_children(oid);
 
     for (i = 1; i <= c; i++)
 	if (func(data, objects[oid]->children.v.list[i].v.obj))
@@ -824,8 +812,8 @@ db_for_all_children(Objid oid, int (*func) (void *, Objid), void *data)
     return 0;
 }
 
-static int
-check_for_duplicates(Var list)
+int
+FlatFileDatabase::check_for_duplicates(Var list)
 {
     int i, j, c;
 
@@ -840,8 +828,8 @@ check_for_duplicates(Var list)
     return 1;
 }
 
-static int
-check_children_of_object(Var obj, Var anon_kids)
+int
+FlatFileDatabase::check_children_of_object(Var obj, Var anon_kids)
 {
     Var kid;
     int i, c;
@@ -850,7 +838,7 @@ check_children_of_object(Var obj, Var anon_kids)
 	return 1;
 
     FOR_EACH (kid, anon_kids, i, c) {
-	Var parents = db_object_parents2(kid);
+	Var parents = object_parents2(kid);
 	if (TYPE_ANON != kid.type
 	    || ((TYPE_OBJ == parents.type && !equality(obj, parents, 0))
 	        || (TYPE_LIST == parents.type && !ismember(obj, parents, 0))))
@@ -861,7 +849,7 @@ check_children_of_object(Var obj, Var anon_kids)
 }
 
 int
-db_change_parents(Var obj, Var new_parents, Var anon_kids)
+FlatFileDatabase::change_parents(Var obj, Var new_parents, Var anon_kids)
 {
     if (!check_for_duplicates(new_parents))
 	return 0;
@@ -869,10 +857,10 @@ db_change_parents(Var obj, Var new_parents, Var anon_kids)
 	return 0;
     if (!check_children_of_object(obj, anon_kids))
 	return 0;
-    if (!dbpriv_check_properties_for_chparent(obj, new_parents, anon_kids))
+    if (!priv_check_properties_for_chparent(obj, new_parents, anon_kids))
 	return 0;
 
-    Object *o = dbpriv_dereference(obj);
+    Object *o = priv_dereference(obj);
 
     if (o->verbdefs == NULL
         && listlength(o->children) == 0
@@ -886,13 +874,13 @@ db_change_parents(Var obj, Var new_parents, Var anon_kids)
 	/* In any case, don't clear the cache. */
 	;
     } else {
-	db_priv_affected_callable_verb_lookup();
+	priv_affected_callable_verb_lookup();
     }
 
     Var old_parents = o->parents;
 
     /* save this; we need it later */
-    Var old_ancestors = db_ancestors(obj, true);
+    Var old_ancestors = this->ancestors(obj, true);
 
     /* only adjust the parent's children for permanent objects */
     if (TYPE_OBJ == obj.type) {
@@ -918,14 +906,14 @@ db_change_parents(Var obj, Var new_parents, Var anon_kids)
     o->parents = var_dup(new_parents);
 
     /* Nothing between this point and the completion of
-     * `dbpriv_fix_properties_after_chparent' may call `anon_valid'
+     * `priv_fix_properties_after_chparent' may call `anon_valid'
      * because `o' is currently invalid (the nonce is out of date and
      * the aforementioned call will fix that).
      */
 
-    Var new_ancestors = db_ancestors(obj, true);
+    Var new_ancestors = this->ancestors(obj, true);
 
-    dbpriv_fix_properties_after_chparent(obj, old_ancestors, new_ancestors, anon_kids);
+    priv_fix_properties_after_chparent(obj, old_ancestors, new_ancestors, anon_kids);
 
     free_var(old_ancestors);
     free_var(new_ancestors);
@@ -934,33 +922,33 @@ db_change_parents(Var obj, Var new_parents, Var anon_kids)
 }
 
 Var
-dbpriv_object_location(Object *o)
+FlatFileDatabase::priv_object_location(Object *o)
 {
     return o->location;
 }
 
 Objid
-db_object_location(Objid oid)
+FlatFileDatabase::object_location(Objid oid)
 {
-    return dbpriv_object_location(objects[oid]).v.obj;
+    return priv_object_location(objects[oid]).v.obj;
 }
 
 Var
-dbpriv_object_contents(Object *o)
+FlatFileDatabase::priv_object_contents(Object *o)
 {
     return o->contents;
 }
 
 int
-db_count_contents(Objid oid)
+FlatFileDatabase::count_contents(Objid oid)
 {
     return listlength(objects[oid]->contents);
 }
 
 int
-db_for_all_contents(Objid oid, int (*func) (void *, Objid), void *data)
+FlatFileDatabase::for_all_contents(Objid oid, int (*func) (void *, Objid), void *data)
 {
-    int i, c = db_count_contents(oid);
+    int i, c = count_contents(oid);
 
     for (i = 1; i <= c; i++)
 	if (func(data, objects[oid]->contents.v.list[i].v.obj))
@@ -970,7 +958,7 @@ db_for_all_contents(Objid oid, int (*func) (void *, Objid), void *data)
 }
 
 void
-db_change_location(Objid oid, Objid new_location)
+FlatFileDatabase::change_location(Objid oid, Objid new_location)
 {
     Var me = Var::new_obj(oid);
 
@@ -988,86 +976,86 @@ db_change_location(Objid oid, Objid new_location)
 }
 
 int
-dbpriv_object_has_flag(Object *o, db_object_flag f)
+FlatFileDatabase::priv_object_has_flag(Object *o, db_object_flag f)
 {
     return (o->flags & (1 << f)) != 0;
 }
 
 void
-dbpriv_set_object_flag(Object *o, db_object_flag f)
+FlatFileDatabase::priv_set_object_flag(Object *o, db_object_flag f)
 {
     o->flags |= (1 << f);
 }
 
 void
-dbpriv_clear_object_flag(Object *o, db_object_flag f)
+FlatFileDatabase::priv_clear_object_flag(Object *o, db_object_flag f)
 {
     o->flags &= ~(1 << f);
 }
 
 int
-db_object_has_flag(Objid oid, db_object_flag f)
+FlatFileDatabase::object_has_flag(Objid oid, db_object_flag f)
 {
-    return dbpriv_object_has_flag(objects[oid], f);
+    return priv_object_has_flag(objects[oid], f);
 }
 
 void
-db_set_object_flag(Objid oid, db_object_flag f)
+FlatFileDatabase::set_object_flag(Objid oid, db_object_flag f)
 {
-    dbpriv_set_object_flag(objects[oid], f);
+    priv_set_object_flag(objects[oid], f);
 
     if (f == FLAG_USER)
-	all_users = setadd(all_users, Var::new_obj(oid));
+	all_users_list = setadd(all_users_list, Var::new_obj(oid));
 }
 
 void
-db_clear_object_flag(Objid oid, db_object_flag f)
+FlatFileDatabase::clear_object_flag(Objid oid, db_object_flag f)
 {
-    dbpriv_clear_object_flag(objects[oid], f);
+    priv_clear_object_flag(objects[oid], f);
     if (f == FLAG_USER)
-	all_users = setremove(all_users, Var::new_obj(oid));
+	all_users_list = setremove(all_users_list, Var::new_obj(oid));
 }
 
 int
-db_object_allows(Var obj, Objid progr, db_object_flag f)
+FlatFileDatabase::object_allows(Var obj, Objid progr, db_object_flag f)
 {
     return (is_wizard(progr)
-	    || progr == db_object_owner2(obj)
-	    || db_object_has_flag2(obj, f));
+	    || progr == object_owner2(obj)
+	    || object_has_flag2(obj, f));
 }
 
 int
-is_wizard(Objid oid)
+FlatFileDatabase::is_wizard(Objid oid)
 {
-    return valid(oid) && db_object_has_flag(oid, FLAG_WIZARD);
+    return valid(oid) && object_has_flag(oid, FLAG_WIZARD);
 }
 
 int
-is_programmer(Objid oid)
+FlatFileDatabase::is_programmer(Objid oid)
 {
-    return valid(oid) && db_object_has_flag(oid, FLAG_PROGRAMMER);
+    return valid(oid) && object_has_flag(oid, FLAG_PROGRAMMER);
 }
 
 int
-is_user(Objid oid)
+FlatFileDatabase::is_user(Objid oid)
 {
-    return valid(oid) && db_object_has_flag(oid, FLAG_USER);
+    return valid(oid) && object_has_flag(oid, FLAG_USER);
 }
 
 Var
-db_all_users(void)
+FlatFileDatabase::all_users(void)
 {
-    return all_users;
+    return all_users_list;
 }
 
 void
-dbpriv_set_all_users(Var v)
+FlatFileDatabase::priv_set_all_users(Var v)
 {
-    all_users = v;
+    all_users_list = v;
 }
 
 int
-db_object_isa(Var object, Var parent)
+FlatFileDatabase::object_isa(Var object, Var parent)
 {
     if (equality(object, parent, 0))
 	return 1;
@@ -1075,7 +1063,7 @@ db_object_isa(Var object, Var parent)
     Object *o, *t;
 
     o = (TYPE_OBJ == object.type) ?
-        dbpriv_find_object(object.v.obj) :
+        priv_find_object(object.v.obj) :
         object.v.anon;
 
     Var ancestor, ancestors = enlist_var(var_ref(o->parents));
@@ -1091,7 +1079,7 @@ db_object_isa(Var object, Var parent)
 	    return 1;
 	}
 
-	t = dbpriv_find_object(ancestor.v.obj);
+	t = priv_find_object(ancestor.v.obj);
 
 	ancestors = listconcat(ancestors, enlist_var(var_ref(t->parents)));
     }
