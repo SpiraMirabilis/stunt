@@ -1037,7 +1037,10 @@ FlatFileDatabase::write_db_file(DbWriter& w, const char *reason)
 		    v = &o->verbdefs[vi];
 		    if (v->program) {
 			w.printf("#%d:%d\n", oid, vcount);
-			w.write_program(v->program);
+			if (v->program == unloaded_program)
+			    w.printf("%s.\n", stored_source(o, vi).c_str());
+			else
+			    w.write_program(v->program);
 			if (++i % 5000 == 0 || i == nprogs)
 			    oklog("%s: Done writing %d verb programs ...\n",
 			          reason, i);

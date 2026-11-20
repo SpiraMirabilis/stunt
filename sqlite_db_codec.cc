@@ -510,8 +510,6 @@ bool
 SqliteDatabase::read_object(Object *o, sqlite3_int64 rowid,
 			    std::vector<PendingPropval>& pending)
 {
-    Objid oid_for_messages = (Objid) rowid;
-
     o->name = 0;
     o->verbdefs = 0;
     o->nverbdefs = 0;
@@ -543,11 +541,9 @@ SqliteDatabase::read_object(Object *o, sqlite3_int64 rowid,
     }
 
     {
-	Stmt s(conn, "SELECT names, owner, flags, dobj, prep, iobj, code"
-		     " FROM verbs WHERE object = ? ORDER BY idx");
+	Stmt s(conn, "SELECT names, owner, flags, dobj, prep, iobj,"
+		     " code IS NOT NULL FROM verbs WHERE object = ? ORDER BY idx");
 	std::vector<Verbdef> verbs;
-	std::vector<std::string> code;
-	std::vector<bool> has_code;
 	int rc;
 
 	s.bind_int(1, rowid);
@@ -561,10 +557,8 @@ SqliteDatabase::read_object(Object *o, sqlite3_int64 rowid,
 	    v.owner = (Objid) s.col_int(1);
 	    v.perms = (short) perms;
 	    v.prep = (short) s.col_int(4);
-	    v.program = 0;
+	    v.program = s.col_int(6) ? unloaded_program : 0;
 	    verbs.push_back(v);
-	    has_code.push_back(!s.col_null(6));
-	    code.push_back(s.col_blob(6));
 	}
 	if (rc != SQLITE_DONE) {
 	    errlog("SQLITE: Error reading verbs: %s\n", sqlite3_errmsg(conn.h));
@@ -580,18 +574,13 @@ SqliteDatabase::read_object(Object *o, sqlite3_int64 rowid,
 	    for (int i = 0; i < o->nverbdefs; i++)
 		o->verbdefs[i] = verbs[i];
 	}
-	for (int i = 0; i < o->nverbdefs; i++) {
-	    if (!has_code[i])
-		continue;
-	    o->verbdefs[i].program = program_from_source(code[i],
-							 oid_for_messages, i);
-	    if (!o->verbdefs[i].program) {
-		errlog("SQLITE: Unparsable program for verb %d of object "
-		       "%lld\n", i, (long long) rowid);
-		return false;
-	    }
-	}
     }
+    /* Programs are loaded on demand, except those of anonymous objects. */
+    if (!lazy || rowid < 0)
+	for (int i = 0; i < o->nverbdefs; i++)
+	    if (o->verbdefs[i].program == unloaded_program
+		&& !load_program(o, i, rowid))
+		return false;
 
     {
 	Stmt s(conn, "SELECT name FROM propdefs WHERE object = ? ORDER BY idx");
@@ -660,6 +649,62 @@ SqliteDatabase::read_object(Object *o, sqlite3_int64 rowid,
     return true;
 }
 
+
+
+/* Reads the stored source of verb INDEX of the object stored as ROWID. */
+bool
+SqliteDatabase::read_code(sqlite3_int64 rowid, int index, std::string *source)
+{
+    Stmt s(conn, "SELECT code FROM verbs WHERE object = ? AND idx = ?");
+
+    s.bind_int(1, rowid);
+    s.bind_int(2, index);
+    if (s.step() != SQLITE_ROW || s.col_null(0)) {
+	errlog("SQLITE: Cannot read the code of verb %d of object %lld%s%s\n",
+	       index, (long long) rowid, conn.h ? ": " : "",
+	       conn.h ? sqlite3_errmsg(conn.h) : "");
+	return false;
+    }
+    *source = s.col_blob(0);
+    return true;
+}
+
+/* Loads the unloaded program of verb INDEX of O, which is stored as ROWID.
+ * On failure (after logging) the program stays unloaded.
+ */
+bool
+SqliteDatabase::load_program(Object *o, int index, sqlite3_int64 rowid)
+{
+    std::string source;
+
+    if (!read_code(rowid, index, &source))
+	return false;
+
+    Program *program = program_from_source(source, (Objid) rowid, index);
+
+    if (!program) {
+	errlog("SQLITE: Unparsable program for verb %d of object %lld\n",
+	       index, (long long) rowid);
+	return false;
+    }
+    o->verbdefs[index].program = program;
+    return true;
+}
+
+void
+SqliteDatabase::fault_program(Object *o, int index)
+{
+    load_program(o, index, rowid_of(o));
+}
+
+std::string
+SqliteDatabase::stored_source(Object *o, int index)
+{
+    std::string source;
+
+    read_code(rowid_of(o), index, &source);
+    return source;
+}
 
 
 /*********** Loading ***********/

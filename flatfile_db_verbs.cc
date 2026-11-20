@@ -40,6 +40,10 @@
 /*********** Verbs ***********/
 
 
+static char unloaded_program_marker;
+Program *const FlatFileDatabase::unloaded_program =
+    (Program *) &unloaded_program_marker;
+
 /*********** Verb references ***********/
 
 VerbRef
@@ -81,8 +85,7 @@ FlatFileDatabase::priv_free_verbdefs(Object *o)
     for (i = 0; i < o->nverbdefs; i++) {
 	Verbdef *v = &o->verbdefs[i];
 
-	if (v->program)
-	    free_program(v->program);
+	priv_free_program(v);
 	if (v->name)
 	    free_str(v->name);
     }
@@ -161,8 +164,12 @@ FlatFileDatabase::delete_verb(const VerbRef& vr)
 
     priv_affected_callable_verb_lookup();
 
-    if (v->program)
-	free_program(v->program);
+    /* The verbs after this one change position, and an unloaded program
+     * is found by its position.
+     */
+    need_all_programs(o);
+
+    priv_free_program(v);
     if (v->name)
 	free_str(v->name);
 
@@ -560,7 +567,13 @@ FlatFileDatabase::set_verb_flags(const VerbRef& vr, unsigned flags)
 Program *
 FlatFileDatabase::verb_program(const VerbRef& vr)
 {
-    Program *p = verbdef_of(vr, "DB_VERB_PROGRAM")->program;
+    Object *o = priv_dereference(vr.definer);
+    Program *p;
+
+    verbdef_of(vr, "DB_VERB_PROGRAM");
+    p = need_program(o, vr.index);
+    if (p == unloaded_program)	/* it could not be loaded */
+	p = 0;
 
     return program_ref(p ? p : null_program());
 }
@@ -570,8 +583,7 @@ FlatFileDatabase::set_verb_program(const VerbRef& vr, Program * program)
 {
     Verbdef *v = verbdef_of(vr, "DB_SET_VERB_PROGRAM");
 
-    if (v->program)
-	free_program(v->program);
+    priv_free_program(v);
     v->program = program;
     note_changed_verb(priv_dereference(vr.definer), vr.index);
 }

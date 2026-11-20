@@ -461,12 +461,6 @@ FlatFileDatabase::priv_property_layout(Object *o,
     free_var(ancestors);
 }
 
-static void
-collect_line(void *data, const char *line)
-{
-    ((std::vector<std::string> *) data)->push_back(line);
-}
-
 /* Writes one object record.  Values are written in the same order as by
  * ng_write_object() (location, contents, parents, children, property
  * values), so anonymous objects get the same dump ids in both formats.
@@ -535,12 +529,13 @@ FlatFileDatabase::json_write_object(FILE *f, Objid oid, int anonymous)
 	}
 	gen_key(g, "code");
 	if (v->program) {
-	    std::vector<std::string> lines;
+	    std::string source = verb_source(o, i);
+	    size_t start = 0, nl;
 
-	    unparse_program(v->program, collect_line, &lines, 1, 0, MAIN_VECTOR);
 	    g.begin_array();
-	    for (size_t k = 0; k < lines.size(); k++)
-		gen_moo_string(g, lines[k].c_str());
+	    for (; (nl = source.find('\n', start)) != std::string::npos;
+		 start = nl + 1)
+		gen_moo_string(g, source.substr(start, nl - start).c_str());
 	    g.end_array();
 	} else
 	    g.null();

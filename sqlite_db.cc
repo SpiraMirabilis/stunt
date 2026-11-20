@@ -208,7 +208,7 @@ SqliteDatabase::snapshot_object(Batch& b, Object *o, sqlite3_int64 rowid,
 	r.iobj = (perms >> IOBJSHIFT) & OBJMASK;
 	r.has_code = v->program != nullptr;
 	if (r.has_code)
-	    r.code = program_source(v->program);
+	    r.code = verb_source(o, i);
 	b.verbs.push_back(std::move(r));
     };
     if (parts & CH_VERBS) {
@@ -975,12 +975,14 @@ SqliteDatabase::load(void)
 	str_intern_open(0);
 	oklog("LOADING: %s\n", input_db_name);
 	oklog("LOADING: (SQLite format)\n");
+	lazy = !flat_mode;
 	ok = conn.open(input_db_name, false);
 	if (!ok)
 	    errlog("SQLITE: %s\n", conn.error.c_str());
 	ok = ok && load_db();
 	str_intern_close();
-	conn.close();
+	if (!lazy)
+	    conn.close();
 	if (!ok) {
 	    errlog("DB_LOAD: Cannot load database!\n");
 	    return 0;
@@ -991,8 +993,20 @@ SqliteDatabase::load(void)
 
     if (flat_mode)
 	return 1;
-    if (!in_place && !create_new_db())
+    if (!in_place) {
+	/* Whatever is still unloaded is copied from the input database,
+	 * and read from the new one from now on.
+	 */
+	bool ok = create_new_db();
+
+	conn.close();
+	if (!ok)
+	    return 0;
+    }
+    if (!conn.is_open() && !conn.open(db_path, false)) {
+	errlog("SQLITE: %s\n", conn.error.c_str());
 	return 0;
+    }
     if (!start_writer())
 	return 0;
 
@@ -1074,6 +1088,7 @@ SqliteDatabase::shutdown(void)
     if (audit_mode != AUDIT_NONE)
 	oklog("SQLITE: audit %s\n", audit_failed ? "FAILED" : "passed");
     tracking = false;
+    conn.close();
 
     free_str(input_db_name);
     free_str(dump_db_name);

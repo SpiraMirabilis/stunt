@@ -357,6 +357,7 @@ FlatFileDatabase::make_anonymous(Objid oid, Objid last)
     Var parent;
     int i, c;
 
+    need_all_programs(o);	/* it is about to be stored elsewhere */
     note_destroyed(o);
 
     /* remove me from my old parents' children */
@@ -477,6 +478,8 @@ FlatFileDatabase::renumber_object(Objid old)
 
     for (_new = 0; _new < old; _new++) {
 	if (objects[_new] == NULL) {
+	    need_all_programs(objects[old]);	/* stored under the old number */
+
 	    /* Change the identity of the object. */
 	    o = objects[_new] = objects[old];
 	    objects[old] = 0;
@@ -590,7 +593,7 @@ FlatFileDatabase::object_bytes(Var obj)
 	v = &o->verbdefs[i];
 	count += sizeof(Verbdef);
 	count += memo_strlen(v->name) + 1;
-	if (v->program)
+	if (need_program(o, i) && v->program != unloaded_program)
 	    count += program_bytes(v->program);
     }
 

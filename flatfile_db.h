@@ -43,7 +43,8 @@ typedef struct Verbdef Verbdef;
 
 struct Verbdef {
     const char *name;
-    Program *program;
+    Program *program;		/* null if the verb has no program; may be
+				 * FlatFileDatabase::unloaded_program */
     Objid owner;
     short perms;		/* flags | dobj << DOBJSHIFT | iobj << IOBJSHIFT */
     short prep;
@@ -264,6 +265,40 @@ protected:
     virtual void note_destroyed(Object *o) {}
     virtual void note_all_changed(void) {}
 				/* e.g. after renumbering an object */
+
+    /* Lazy loading.  A backend that keeps the object graph on disk may
+     * leave a verb's program unloaded, marking it with `unloaded_program',
+     * until it is needed.  Everything that uses a program goes through
+     * need_program(), and everything that only writes it out through
+     * verb_source(), which doesn't have to compile it.  The flat file
+     * loads everything, so these are never called on it.
+     */
+    static Program *const unloaded_program;
+    virtual void fault_program(Object *o, int index) {}
+				/* Loads the program of verb INDEX of O, which
+				 * is unloaded. */
+    virtual std::string stored_source(Object *o, int index)
+	{ return std::string(); }
+				/* The source of that verb, as stored. */
+    Program *need_program(Object *o, int index) {
+	if (o->verbdefs[index].program == unloaded_program)
+	    fault_program(o, index);
+	return o->verbdefs[index].program;
+    }
+    void need_all_programs(Object *o) {
+	for (int i = 0; i < o->nverbdefs; i++)
+	    need_program(o, i);
+    }
+    std::string verb_source(Object *o, int index) {
+	Program *p = o->verbdefs[index].program;
+	return p == unloaded_program ? stored_source(o, index)
+				     : program_source(p);
+    }
+    static void priv_free_program(Verbdef *v) {
+	if (v->program && v->program != unloaded_program)
+	    free_program(v->program);
+	v->program = 0;
+    }
 
     /* How anonymous objects are referred to in JSON-encoded values. */
     virtual Objid anon_ref_id(Var v) { return priv_anon_dump_id(v); }

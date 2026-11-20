@@ -40,6 +40,16 @@
  * snapshot, and the main thread's cost is proportional to the number of
  * changed rows, not their size.
  *
+ * Verb programs are loaded lazily: loading an object reads its verbs
+ * without their code, which is read and compiled when the program is first
+ * needed (see fault_program() in flatfile_db.h).  Writing such a verb
+ * out again copies the stored source.  The main thread reads through its
+ * own connection, which WAL mode lets it do while the writer commits.  A
+ * verb whose program is unloaded is unchanged since it was read or last
+ * committed, and (see delete_verb()) still at the same position, so the
+ * committed row is current.  Anonymous objects are always loaded in full,
+ * as is everything when the database is being written as text or JSONL.
+ *
  * The writer thread only reads batches and talks to SQLite.  Everything
  * else (reference counts, anonymous objects, logging, mymalloc()) stays on
  * the main thread, which also releases a batch once it is done.
@@ -238,6 +248,9 @@ protected:
     void note_destroyed(Object *o) override;
     void note_all_changed(void) override;
 
+    void fault_program(Object *o, int index) override;
+    std::string stored_source(Object *o, int index) override;
+
 private:
     /* Lifecycle, batches and the writer thread (sqlite_db.cc) */
     bool create_new_db(void);
@@ -271,6 +284,8 @@ private:
     static const char *const codec_name;
     bool read_object(Object *o, sqlite3_int64 rowid,
 		     std::vector<PendingPropval>& pending);
+    bool read_code(sqlite3_int64 rowid, int index, std::string *source);
+    bool load_program(Object *o, int index, sqlite3_int64 rowid);
     bool load_db(void);
     static void bind_value(Stmt& s, int type_col, Var v, Batch& b);
     static bool run_batch(SqlConn& c, Batch& b);
@@ -281,7 +296,9 @@ private:
     char *db_path = nullptr;		/* the SQLite database we write */
     bool input_is_sqlite = false;
     bool flat_mode = false;		/* writing text or JSONL instead */
-    SqlConn conn;			/* main thread: loading */
+    SqlConn conn;			/* main thread: loading, and reading
+					 * what was left unloaded */
+    bool lazy = false;			/* leave what we can unloaded */
 
     /* The writer thread and its connection. */
     std::thread writer;
