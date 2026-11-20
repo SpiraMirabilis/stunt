@@ -25,6 +25,7 @@
 #include "database.h"
 #include "flatfile_db.h"
 #include "list.h"
+#include "sqlite_db.h"
 
 Database *db = nullptr;
 
@@ -33,6 +34,8 @@ create_database(const char *backend)
 {
     if (!strcmp(backend, "flatfile"))
 	return new FlatFileDatabase();
+    if (!strcmp(backend, "sqlite"))
+	return new SqliteDatabase();
 
     return nullptr;
 }

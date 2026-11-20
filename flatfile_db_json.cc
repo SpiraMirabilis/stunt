@@ -1444,3 +1444,81 @@ FlatFileDatabase::read_json_file(FILE *f)
 
     return 1;
 }
+
+
+/*********** Helpers for other backends ***********/
+
+std::string
+FlatFileDatabase::json_encode_value(Var v)
+{
+    JsonWriter g;
+
+    json_gen_value(g, v);
+    return g.text();
+}
+
+bool
+FlatFileDatabase::json_decode_value(const std::string& text, Var *out)
+{
+    JNode n;
+
+    try {
+	parse_line(text.data(), text.size(), n);
+	*out = json_value(n);
+    } catch (json_load_error& e) {
+	errlog("JSON_DECODE_VALUE: %s\n", e.message.c_str());
+	return false;
+    }
+    return true;
+}
+
+static void
+append_line(void *data, const char *line)
+{
+    std::string *s = (std::string *) data;
+
+    *s += line;
+    *s += '\n';
+}
+
+std::string
+FlatFileDatabase::program_source(Program *program)
+{
+    std::string text;
+
+    unparse_program(program, append_line, &text, 1, 0, MAIN_VECTOR);
+    return text;
+}
+
+Program *
+FlatFileDatabase::program_from_source(const std::string& source, Objid oid,
+				      int index)
+{
+    std::string text = source + ".\n";
+    FILE *mem = fmemopen((void *) text.data(), text.size(), "r");
+    Program *program;
+
+    if (!mem)
+	return 0;
+    verb_name_data d = { oid, index };
+    {
+	DbReader r(mem, current_db_version);
+	program = r.read_program(current_db_version, fmt_json_verb_name, &d);
+    }
+    fclose(mem);
+
+    return program;
+}
+
+std::string
+FlatFileDatabase::capture_runtime_text(const std::function<void(DbWriter&)>& write)
+{
+    return capture_runtime(write);
+}
+
+int
+FlatFileDatabase::replay_runtime_text(const std::function<int(DbReader&)>& read,
+				      const std::string& text)
+{
+    return replay_runtime(read, text);
+}

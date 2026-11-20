@@ -21,6 +21,7 @@ YACC = @YACC@
 
 MYSQLLIBS=-L/usr/lib/mysql -lmysqlclient
 MYSQLINC=-I/usr/include/mysql
+SQLITELIBS=-lsqlite3
 
 CFLAGS = -g -O -Wall
 CXXFLAGS = -g -O -Wall -Wno-narrowing
@@ -66,9 +67,10 @@ CXXSRCS = ast.cc base64.cc code_gen.cc collection.cc crypto.cc \
 	functions.cc garbage.cc json.cc keywords.cc list.cc log.cc \
 	map.cc match.cc name_lookup.cc network.cc net_mplex.cc \
 	net_proto.cc numbers.cc objects.cc parse_cmd.cc pattern.cc \
-	program.cc property.cc quota.cc server.cc storage.cc \
-	streams.cc str_intern.cc sym_table.cc system.cc tasks.cc \
-	timers.cc unparse.cc utils.cc verbs.cc version.cc moosql.cc
+	program.cc property.cc quota.cc server.cc sqlite_db.cc \
+	sqlite_db_codec.cc storage.cc streams.cc str_intern.cc \
+	sym_table.cc system.cc tasks.cc timers.cc unparse.cc utils.cc \
+	verbs.cc version.cc moosql.cc
 
 OPT_NET_SRCS = net_single.cc net_multi.cc net_mp_selct.cc \
 	net_mp_poll.cc net_mp_fake.cc net_tcp.cc net_bsd_tcp.cc \
@@ -86,7 +88,7 @@ HDRS = ast.h base64.h bf_register.h code_gen.h collection.h crypto.h \
 	http_parser.h json.h keywords.h list.h log.h map.h match.h \
 	name_lookup.h network.h net_mplex.h net_multi.h net_proto.h \
 	numbers.h opcode.h options.h parse_cmd.h parser.h pattern.h preps.h \
-	program.h quota.h random.h regexpr.h server.h storage.h \
+	program.h quota.h random.h regexpr.h server.h sqlite_db.h storage.h \
 	streams.h structures.h str_intern.h sym_table.h tasks.h \
 	timers.h tokens.h unparse.h utils.h verbs.h version.h \
 	yajl/yajl_alloc.h yajl/yajl_buf.h yajl/yajl_bytestack.h \
@@ -123,7 +125,7 @@ YOBJS = $(YSRCS:.y=.o)
 OBJS = $(COBJS) $(CXXOBJS) $(YOBJS) crypt/x86.o
 
 moo:	$(OBJS)
-	$(CXX) $(CFLAGS) $(OBJS) $(MYSQLLIBS) $(MYSQLINC) $(LIBRARIES) -o $@
+	$(CXX) $(CFLAGS) $(OBJS) $(MYSQLLIBS) $(MYSQLINC) $(SQLITELIBS) $(LIBRARIES) -o $@
 
 moosql.o: moosql.cc moosql.h
 	$(CXX) -std=c++17 -g -O $(MYSQLLIBS) $(MYSQLINC) -c -o $@ moosql.cc
@@ -394,9 +396,9 @@ crypto.o: crypto.cc functions.h my-stdio.h config.h execute.h database.h \
  nettle/ripemd160.h nettle/sha1.h nettle/sha2.h nettle/md5.h \
  nettle/ripemd160.h nettle/sha1.h nettle/sha2.h random.h server.h \
  network.h utils.h
-database.o: database.cc my-string.h config.h database.h preps.h program.h \
- structures.h my-stdio.h storage.h options.h version.h flatfile_db.h \
- list.h streams.h
+database.o: database.cc my-stdio.h config.h my-string.h database.h \
+ preps.h program.h structures.h storage.h options.h version.h \
+ flatfile_db.h list.h streams.h sqlite_db.h
 dbio.o: dbio.cc my-ctype.h config.h my-stdarg.h my-stdio.h my-stdlib.h \
  database.h preps.h program.h structures.h storage.h my-string.h \
  options.h version.h dbio.h streams.h list.h log.h map.h numbers.h \
@@ -411,11 +413,10 @@ flatfile_db_objects.o: flatfile_db_objects.cc my-string.h config.h dbio.h \
  streams.h flatfile_db.h database.h preps.h collection.h list.h server.h \
  network.h utils.h execute.h opcode.h parse_cmd.h xtrapbits.h
 flatfile_db_json.o: flatfile_db_json.cc my-ctype.h config.h my-stdio.h \
- my-stdlib.h my-string.h base64.h dbio.h program.h structures.h storage.h \
+ my-stdlib.h my-string.h dbio.h program.h structures.h storage.h \
  options.h version.h streams.h flatfile_db.h database.h preps.h list.h \
  log.h map.h numbers.h sosemanuk.h str_intern.h unparse.h utils.h \
- execute.h opcode.h parse_cmd.h yajl/yajl_gen.h yajl/yajl_common.h \
- yajl/yajl_parse.h yajl/yajl_lex.h
+ execute.h opcode.h parse_cmd.h
 flatfile_db_properties.o: flatfile_db_properties.cc collection.h \
  structures.h my-stdio.h config.h storage.h my-string.h options.h \
  flatfile_db.h database.h preps.h program.h version.h list.h streams.h \
@@ -540,6 +541,14 @@ server.o: server.cc my-types.h config.h my-signal.h my-stdarg.h \
  functions.h garbage.h list.h log.h nettle/sha2.h nettle/nettle-types.h \
  network.h server.h numbers.h sosemanuk.h parser.h quota.h random.h \
  tasks.h timers.h my-time.h unparse.h utils.h linenoise.h
+sqlite_db.o: sqlite_db.cc my-stdio.h config.h my-string.h dbio.h \
+ program.h structures.h storage.h options.h version.h streams.h log.h \
+ sqlite_db.h flatfile_db.h database.h preps.h str_intern.h
+sqlite_db_codec.o: sqlite_db_codec.cc my-string.h config.h dbio.h \
+ my-stdio.h program.h structures.h storage.h options.h version.h \
+ streams.h list.h log.h map.h numbers.h sosemanuk.h sqlite_db.h \
+ flatfile_db.h database.h preps.h str_intern.h utils.h execute.h opcode.h \
+ parse_cmd.h
 storage.o: storage.cc my-stdlib.h config.h list.h structures.h my-stdio.h \
  storage.h my-string.h options.h streams.h server.h network.h database.h \
  preps.h program.h version.h utils.h execute.h opcode.h parse_cmd.h

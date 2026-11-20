@@ -440,6 +440,23 @@ protected:
     bool json_place_propvals(Object *o, std::vector<PendingPropval>& pending,
 			     size_t begin, size_t end);
     int read_json_file(FILE *f);
+
+    /* Helpers shared with other backends (flatfile_db_json.cc). */
+    std::string json_encode_value(Var v);
+    bool json_decode_value(const std::string& text, Var *out);
+				/* Returns false (after logging) if TEXT is
+				 * not a valid encoded value. */
+    static std::string program_source(Program *program);
+				/* The (decompiled) source, one line per
+				 * `\n'-terminated line. */
+    Program *program_from_source(const std::string& source, Objid oid,
+				 int index);
+				/* Null (after logging) if unparsable; OID and
+				 * INDEX are only used in messages. */
+    static std::string capture_runtime_text(
+	const std::function<void(DbWriter&)>& write);
+    static int replay_runtime_text(
+	const std::function<int(DbReader&)>& read, const std::string& text);
     bool dump_json = false;	/* write JSONL instead of the text format */
 
     /* DB files. */
