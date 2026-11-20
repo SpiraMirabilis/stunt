@@ -1656,6 +1656,17 @@ main(int argc, char **argv)
     build_prep_table();
 
     db = create_database("flatfile");
+    {
+	RuntimeState state;
+
+	state.write_pending_finalization = write_values_pending_finalization;
+	state.read_pending_finalization = read_values_pending_finalization;
+	state.write_task_queue = write_task_queue;
+	state.read_task_queue = read_task_queue;
+	state.write_connections = write_active_connections;
+	state.read_connections = read_active_connections;
+	db->set_runtime_state(state);
+    }
 
     if ((emergency && (script_file || script_line))
 	|| !db->initialize(&argc, &argv)

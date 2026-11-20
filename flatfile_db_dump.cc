@@ -35,7 +35,6 @@
 #include "storage.h"
 #include "streams.h"
 #include "str_intern.h"
-#include "tasks.h"
 #include "timers.h"
 #include "utils.h"
 #include "version.h"
@@ -830,7 +829,7 @@ FlatFileDatabase::read_db_file(DbReader& r)
 
     if (DBV_Anon <= r.version()) {
 	oklog("LOADING: Reading values pending finalization ...\n");
-	if (!read_values_pending_finalization(r)) {
+	if (!runtime.read_pending_finalization(r)) {
 	    errlog("READ_DB_FILE: Can't read values pending finalization.\n");
 	    return 0;
 	}
@@ -838,13 +837,13 @@ FlatFileDatabase::read_db_file(DbReader& r)
 
     if (DBV_Anon <= r.version()) {
 	oklog("LOADING: Reading forked and suspended tasks ...\n");
-	if (!read_task_queue(r)) {
+	if (!runtime.read_task_queue(r)) {
 	    errlog("READ_DB_FILE: Can't read task queue.\n");
 	    return 0;
 	}
 
 	oklog("LOADING: Reading list of formerly active connections ...\n");
-	if (!read_active_connections(r)) {
+	if (!runtime.read_connections(r)) {
 	    errlog("DB_READ: Can't read active connections.\n");
 	    return 0;
 	}
@@ -952,13 +951,13 @@ FlatFileDatabase::read_db_file(DbReader& r)
 
     if (DBV_Anon > r.version()) {
 	oklog("LOADING: Reading forked and suspended tasks ...\n");
-	if (!read_task_queue(r)) {
+	if (!runtime.read_task_queue(r)) {
 	    errlog("READ_DB_FILE: Can't read task queue.\n");
 	    return 0;
 	}
 
 	oklog("LOADING: Reading list of formerly active connections ...\n");
-	if (!read_active_connections(r)) {
+	if (!runtime.read_connections(r)) {
 	    errlog("DB_READ: Can't read active connections.\n");
 	    return 0;
 	}
@@ -995,13 +994,13 @@ FlatFileDatabase::write_db_file(DbWriter& w, const char *reason)
 	    w.write_objid(user_list.v.list[i].v.obj);
 
 	oklog("%s: Writing values pending finalization ...\n", reason);
-	write_values_pending_finalization(w);
+	runtime.write_pending_finalization(w);
 
 	oklog("%s: Writing forked and suspended tasks ...\n", reason);
-	write_task_queue(w);
+	runtime.write_task_queue(w);
 
 	oklog("%s: Writing list of formerly active connections ...\n", reason);
-	write_active_connections(w);
+	runtime.write_connections(w);
 
 	while (last_oid > max_oid) {
 	    w.printf("%d\n", last_oid - max_oid);

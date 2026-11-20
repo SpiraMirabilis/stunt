@@ -166,6 +166,23 @@ struct VerbRef {
 };
 
 
+/* Persistent state owned by other server modules, which a backend saves and
+ * restores along with the objects: values pending finalization, the queue
+ * of forked/suspended/interrupted tasks, and the list of connections that
+ * were active with listeners.  The server supplies these functions (see
+ * server.cc) before calling Database::load(); a backend calls them when
+ * loading and dumping and need not know what they contain.  Each `read'
+ * function returns true on success.
+ */
+struct RuntimeState {
+    std::function<void(DbWriter&)> write_pending_finalization;
+    std::function<int(DbReader&)> read_pending_finalization;
+    std::function<void(DbWriter&)> write_task_queue;
+    std::function<int(DbReader&)> read_task_queue;
+    std::function<void(DbWriter&)> write_connections;
+    std::function<int(DbReader&)> read_connections;
+};
+
 /*****************************************************************************
  * The Database interface.
  *
@@ -650,6 +667,14 @@ public:
 				/* Backends without a verb cache may leave
 				 * these as no-ops.
 				 */
+
+    /**** runtime state ****/
+
+    void set_runtime_state(const RuntimeState& state) { runtime = state; }
+				/* Must be called before load(). */
+
+protected:
+    RuntimeState runtime;
 };
 
 extern Database *db;
