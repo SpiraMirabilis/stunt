@@ -313,7 +313,7 @@ bf_verb_info(Var arglist, Byte next, void *vdata, Objid progr)
     *s = '\0';
     r.v.list[2].v.str = str_dup(perms);
     r.v.list[3].type = TYPE_STR;
-    r.v.list[3].v.str = str_ref(db->verb_names(*h));
+    r.v.list[3].v.str = db->verb_names(*h);
 
     return make_var_pack(r);
 }
@@ -495,8 +495,9 @@ bf_verb_code(Var arglist, Byte next, void *vdata, Objid progr)
 	return make_error_pack(E_PERM);
 
     code = new_list(0);
-    unparse_program(db->verb_program(*h), lister, &code, parens, indent,
-		    MAIN_VECTOR);
+    Program *prog = db->verb_program(*h);
+    unparse_program(prog, lister, &code, parens, indent, MAIN_VECTOR);
+    free_program(prog);
 
     return make_var_pack(code);
 }
@@ -570,7 +571,7 @@ bf_respond_to(Var arglist, Byte next, void *data, Objid progr)
 	    r = new_list(2);
 	    r.v.list[1] = var_ref(h->definer);
 	    r.v.list[2].type = TYPE_STR;
-	    r.v.list[2].v.str = str_ref(db->verb_names(*h));
+	    r.v.list[2].v.str = db->verb_names(*h);
 	}
 	else {
 	    r = Var::new_int(1);

@@ -520,7 +520,7 @@ bf_parent(Var arglist, Byte next, void *vdata, Objid progr)
 	free_var(arglist);
 	return make_error_pack(E_INVARG);
     } else {
-	r = var_ref(db->object_parents2(arglist.v.list[1]));
+	r = db->object_parents2(arglist.v.list[1]);
 	free_var(arglist);
     }
 
@@ -549,7 +549,7 @@ bf_parents(Var arglist, Byte next, void *vdata, Objid progr)
 	free_var(arglist);
 	return make_error_pack(E_INVARG);
     } else {
-	r = var_ref(db->object_parents2(arglist.v.list[1]));
+	r = db->object_parents2(arglist.v.list[1]);
 	free_var(arglist);
     }
 
@@ -578,7 +578,7 @@ bf_children(Var arglist, Byte next, void *vdata, Objid progr)
 	free_var(arglist);
 	return make_error_pack(E_INVARG);
     } else {
-	Var r = var_ref(db->object_children2(obj));
+	Var r = db->object_children2(obj);
 	free_var(arglist);
 	return make_var_pack(r);
     }
@@ -772,6 +772,8 @@ bf_recycle(Var arglist, Byte func_pc, void *vdata, Objid progr)
 		    db->change_parents(Var::new_obj(c), _new, none);
 		    free_var(_new);
 		}
+		free_var(cp);
+		free_var(op);
 	    }
 
 	    db->change_parents(obj, nothing, none);
@@ -839,7 +841,7 @@ static package
 bf_players(Var arglist, Byte next, void *vdata, Objid progr)
 {				/* () */
     free_var(arglist);
-    return make_var_pack(var_ref(db->all_users()));
+    return make_var_pack(db->all_users());
 }
 
 static package

@@ -770,8 +770,11 @@ fmt_verb_name(void *data)
     if (!s)
 	s = new_stream(40);
 
+    const char *names = db->verb_names(*h);
+
     unparse_value(s, h->definer);
-    stream_printf(s, ":%s", db->verb_names(*h));
+    stream_printf(s, ":%s", names);
+    free_str(names);
 
     return reset_stream(s);
 }
@@ -984,7 +987,7 @@ FlatFileDatabase::write_db_file(DbWriter& w, const char *reason)
     try {
 	w.printf(header_format_string, current_db_version);
 
-	user_list = all_users();
+	user_list = all_users_list;
 
 	w.printf("%d\n", listlength(user_list));
 

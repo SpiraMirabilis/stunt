@@ -19,6 +19,7 @@
 #include "database.h"
 #include "quota.h"
 #include "structures.h"
+#include "utils.h"
 
 static const char *quota_name = "ownership_quota";
 
@@ -35,8 +36,10 @@ decr_quota(Objid player)
     if (!h.has_value())
 	return 1;
 
-    if (v.type != TYPE_INT)
+    if (v.type != TYPE_INT) {
+	free_var(v);
 	return 1;
+    }
 
     if (v.v.num <= 0)
 	return 0;
@@ -59,8 +62,10 @@ incr_quota(Objid player)
     if (!h.has_value())
 	return;
 
-    if (v.type != TYPE_INT)
+    if (v.type != TYPE_INT) {
+	free_var(v);
 	return;
+    }
 
     v.v.num++;
     db->set_property_value(*h, v);

@@ -409,9 +409,12 @@ object_name(Objid oid)
     if (!s)
 	s = new_stream(30);
 
-    if (db->valid(oid))
-	stream_printf(s, "%s (#%d)", db->object_name(oid), oid);
-    else
+    if (db->valid(oid)) {
+	const char *name = db->object_name(oid);
+
+	stream_printf(s, "%s (#%d)", name, oid);
+	free_str(name);
+    } else
 	stream_printf(s, "#%d", oid);
 
     return reset_stream(s);
@@ -431,16 +434,20 @@ call_notifier(Objid player, Objid handler, const char *verb_name)
 int
 get_server_option(Objid oid, const char *name, Var * r)
 {
-    if (((db->valid(oid) &&
-	  db->find_property(Var::new_obj(oid), "server_options", r).has_value())
-	 || (db->valid(SYSTEM_OBJECT) &&
-	     db->find_property(Var::new_obj(SYSTEM_OBJECT), "server_options", r).has_value()))
-	&& r->type == TYPE_OBJ
-	&& db->valid(r->v.obj)
-	&& db->find_property(*r, name, r).has_value())
-	return 1;
+    Var options;
 
-    return 0;
+    if (!((db->valid(oid)
+	   && db->find_property(Var::new_obj(oid), "server_options", &options))
+	  || (db->valid(SYSTEM_OBJECT)
+	      && db->find_property(Var::new_obj(SYSTEM_OBJECT), "server_options", &options))))
+	return 0;
+
+    if (options.type != TYPE_OBJ || !db->valid(options.v.obj)) {
+	free_var(options);
+	return 0;
+    }
+
+    return db->find_property(options, name, r).has_value();
 }
 
 static void
@@ -461,6 +468,7 @@ send_message(Objid listener, network_handle nh, const char *msg_name,...)
 		if (msg.v.list[i].type == TYPE_STR)
 		    network_send_line(nh, msg.v.list[i].v.str, 1);
 	}
+	free_var(msg);
     } else			/* Use default message */
 	while ((line = va_arg(args, const char *)) != 0)
 	    network_send_line(nh, line, 1);
@@ -1006,10 +1014,12 @@ emergency_mode()
 
 		h = find_verb_for_programming(wizard, verbref,
 					      &message, &vname);
-		if (h.has_value())
-		    unparse_to_file(stdout, db->verb_program(*h), 0, 1,
-				    MAIN_VECTOR);
-		else
+		if (h.has_value()) {
+		    Program *p = db->verb_program(*h);
+
+		    unparse_to_file(stdout, p, 0, 1, MAIN_VECTOR);
+		    free_program(p);
+		} else
 		    printf("%s\n", message);
 	    } else if (!mystrcasecmp(command, "disassemble") && nargs == 1) {
 		const char *verbref = words.v.list[2].v.str;
@@ -1018,9 +1028,12 @@ emergency_mode()
 
 		h = find_verb_for_programming(wizard, verbref,
 					      &message, &vname);
-		if (h.has_value())
-		    disassemble_to_file(stdout, db->verb_program(*h));
-		else
+		if (h.has_value()) {
+		    Program *p = db->verb_program(*h);
+
+		    disassemble_to_file(stdout, p);
+		    free_program(p);
+		} else
 		    printf("%s\n", message);
 	    } else if (!mystrcasecmp(command, "abort") && nargs == 0) {
 	        printf("Bye.  (%s)\n\n", "NOT saving database");
@@ -1244,9 +1257,12 @@ server_flag_option(const char *name, int defallt)
 {
     Var v;
 
-    if (get_server_option(SYSTEM_OBJECT, name, &v))
-	return is_true(v);
-    else
+    if (get_server_option(SYSTEM_OBJECT, name, &v)) {
+	int r = is_true(v);
+
+	free_var(v);
+	return r;
+    } else
 	return defallt;
 }
 
@@ -1255,21 +1271,27 @@ server_int_option(const char *name, int defallt)
 {
     Var v;
 
-    if (get_server_option(SYSTEM_OBJECT, name, &v))
-	return (v.type == TYPE_INT ? v.v.num : defallt);
-    else
+    if (get_server_option(SYSTEM_OBJECT, name, &v)) {
+	int r = (v.type == TYPE_INT ? v.v.num : defallt);
+
+	free_var(v);
+	return r;
+    } else
 	return defallt;
 }
 
-const char *
+char *
 server_string_option(const char *name, const char *defallt)
 {
     Var v;
 
-    if (get_server_option(SYSTEM_OBJECT, name, &v))
-	return (v.type == TYPE_STR ? v.v.str : 0);
-    else
-	return defallt;
+    if (get_server_option(SYSTEM_OBJECT, name, &v)) {
+	char *r = (v.type == TYPE_STR ? str_dup(v.v.str) : 0);
+
+	free_var(v);
+	return r;
+    } else
+	return defallt ? str_dup(defallt) : 0;
 }
 
 static Objid next_unconnected_player = NOTHING - 1;

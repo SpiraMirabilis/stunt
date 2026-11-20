@@ -518,7 +518,7 @@ FlatFileDatabase::find_indexed_verb(Var obj, unsigned index)
 const char *
 FlatFileDatabase::verb_names(const VerbRef& vr)
 {
-    return verbdef_of(vr, "DB_VERB_NAMES")->name;
+    return str_ref(verbdef_of(vr, "DB_VERB_NAMES")->name);
 }
 
 void
@@ -567,7 +567,7 @@ FlatFileDatabase::verb_program(const VerbRef& vr)
 {
     Program *p = verbdef_of(vr, "DB_VERB_PROGRAM")->program;
 
-    return p ? p : null_program();
+    return program_ref(p ? p : null_program());
 }
 
 void

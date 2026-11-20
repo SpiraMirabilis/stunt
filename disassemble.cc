@@ -483,7 +483,9 @@ bf_disassemble(Var arglist, Byte next, void *vdata, Objid progr)
 
     data.lines = 0;
     data.used = data.max = 0;
-    disassemble(db->verb_program(*h), add_line, &data);
+    Program *prog = db->verb_program(*h);
+    disassemble(prog, add_line, &data);
+    free_program(prog);
     r = new_list(data.used);
     for (i = 1; i <= data.used; i++) {
 	r.v.list[i].type = TYPE_STR;

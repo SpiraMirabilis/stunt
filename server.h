@@ -126,24 +126,25 @@ extern int server_int_option(const char *name, int defallt);
 				 * Otherwise, return DEFALLT.
 				 */
 
-extern const char *server_string_option(const char *name,
-					const char *defallt);
+extern char *server_string_option(const char *name,
+				  const char *defallt);
 				/* If either $server_options or
 				 * $server_options.NAME does not exist, then
-				 * return DEFALLT.  Otherwise, if the latter
-				 * has a string value, then return that value;
-				 * else, return 0.  NOTE that the returned
-				 * string has not had its reference count
-				 * changed; the caller should str_ref() the
-				 * result if the reference is to be persistent.
+				 * return a copy of DEFALLT (or 0 if DEFALLT
+				 * is 0).  Otherwise, if the latter has a
+				 * string value, then return a copy of that
+				 * value; else, return 0.  The caller must
+				 * free_str() a non-null result.
 				 */
 
 extern int get_server_option(Objid oid, const char *name, Var * r);
 				/* If OID.server_options or $server_options
 				 * exists, and the first of these that exists
 				 * has as value a valid object OPT, and
-				 * OPT.NAME exists, then set *R to the value of
-				 * OPT.NAME and return 1; else return 0.
+				 * OPT.NAME exists, then set *R to a new
+				 * reference to the value of OPT.NAME (which
+				 * the caller must free_var()) and return 1;
+				 * else return 0.
 				 */
 
 extern void queue_anonymous_object(Var v);

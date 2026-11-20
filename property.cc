@@ -316,7 +316,14 @@ bf_is_clear_prop(Var arglist, Byte next, void *vdata, Objid progr)
 	    e = E_PERM;
 	else {
 	    r.type = TYPE_INT;
-	    r.v.num = (!h->built_in && db->property_value(*h).type == TYPE_CLEAR);
+	    if (h->built_in)
+		r.v.num = 0;
+	    else {
+		Var v = db->property_value(*h);
+
+		r.v.num = (v.type == TYPE_CLEAR);
+		free_var(v);
+	    }
 	    e = E_NONE;
 	}
     }

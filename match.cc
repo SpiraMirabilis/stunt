@@ -21,24 +21,26 @@
 #include "config.h"
 #include "database.h"
 #include "structures.h"
+#include "list.h"
 #include "match.h"
 #include "parse_cmd.h"
 #include "storage.h"
 #include "unparse.h"
 #include "utils.h"
 
-static Var *
+/* Returns a new reference to OID's `aliases' list, or an empty list. */
+static Var
 aliases(Objid oid)
 {
     Var value;
-    std::optional<PropRef> h;
 
-    h = db->find_property(Var::new_obj(oid), "aliases", &value);
-    if (!h.has_value() || value.type != TYPE_LIST) {
-	/* Simulate a pointer to an empty list */
-	return &zero;
-    } else
-	return value.v.list;
+    if (!db->find_property(Var::new_obj(oid), "aliases", &value))
+	return new_list(0);
+    if (value.type != TYPE_LIST) {
+	free_var(value);
+	return new_list(0);
+    }
+    return value;
 }
 
 struct match_data {
@@ -51,24 +53,27 @@ static int
 match_proc(void *data, Objid oid)
 {
     struct match_data *d = (struct match_data *)data;
-    Var *names = aliases(oid);
-    int i;
+    Var names = aliases(oid);
+    const char *objname = db->object_name(oid);
+    int i, result = 0;
     const char *name;
 
-    for (i = 0; i <= names[0].v.num; i++) {
+    for (i = 0; i <= names.v.list[0].v.num; i++) {
 	if (i == 0)
-	    name = db->object_name(oid);
-	else if (names[i].type != TYPE_STR)
+	    name = objname;
+	else if (names.v.list[i].type != TYPE_STR)
 	    continue;
 	else
-	    name = names[i].v.str;
+	    name = names.v.list[i].v.str;
 
 	if (!mystrncasecmp(name, d->name, d->lname)) {
 	    if (name[d->lname] == '\0') {	/* exact match */
 		if (d->exact == NOTHING || d->exact == oid)
 		    d->exact = oid;
-		else
-		    return 1;
+		else {
+		    result = 1;
+		    break;
+		}
 	    } else {		/* partial match */
 		if (d->partial == FAILED_MATCH || d->partial == oid)
 		    d->partial = oid;
@@ -78,7 +83,10 @@ match_proc(void *data, Objid oid)
 	}
     }
 
-    return 0;
+    free_str(objname);
+    free_var(names);
+
+    return result;
 }
 
 static Objid

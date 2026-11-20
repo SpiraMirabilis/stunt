@@ -558,7 +558,7 @@ FlatFileDatabase::find_property(Var obj, const char *name, Var *value)
 		prop = o->propval + offset + i;
 	    }
 	}
-	*value = prop->var;
+	*value = var_ref(prop->var);
     }
 
     return h;
@@ -578,7 +578,7 @@ FlatFileDatabase::property_value(const PropRef& h)
     if (h.built_in)
 	get_bi_value(priv_dereference(h.target), h.built_in, &value);
     else
-	value = pval_of(h, "DB_PROPERTY_VALUE")->var;
+	value = var_ref(pval_of(h, "DB_PROPERTY_VALUE")->var);
 
     return value;
 }

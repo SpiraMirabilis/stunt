@@ -171,6 +171,14 @@ struct VerbRef {
  * All access to persistent MOO objects goes through the single global
  * instance `db'.  Concrete backends (see flatfile_db.h) implement this
  * interface; the server never depends on how objects are stored.
+ *
+ * Ownership convention: every method that returns a string, Var or Program
+ * returns a NEW reference, which the caller must eventually free
+ * (free_str(), free_var(), free_program()).  Methods that store a string,
+ * Var or Program take ownership of the reference passed to them.  The
+ * exceptions are the `for_all_*' iterators, which pass borrowed values to
+ * their callbacks.  This lets a backend hand out data it does not keep in
+ * memory.
  *****************************************************************************/
 
 class Database
@@ -314,28 +322,27 @@ public:
     virtual Var object_parents2(Var) = 0;
 
     virtual Var object_children2(Var) = 0;
+				/* Like object_parents()/object_children()
+				 * (below), but for permanent or anonymous
+				 * objects.
+				 */
 
     virtual Objid object_owner(Objid) = 0;
 
     virtual void set_object_owner(Objid oid, Objid owner) = 0;
 
     virtual const char *object_name(Objid) = 0;
+				/* Returns a new reference to the name. */
 
     virtual void set_object_name(Objid oid, const char *name) = 0;
-				/* These functions do not change the reference
-				 * count of the name they accept/return.  Thus,
-				 * the caller should str_ref() the name if the
-				 * reference is to be persistent.
-				 */
+				/* Takes ownership of NAME. */
 
     virtual Var object_parents(Objid) = 0;
 
     virtual Var object_children(Objid) = 0;
-				/* Returns a list of the parents/children of the
-				 * given object.  These functions do not change
-				 * the reference count of the value they return.
-				 * Thus, the caller should var_ref() the value
-				 * if the reference is to be persistent.
+				/* Returns a new reference to the parents
+				 * (#-1, an object or a list of objects) or
+				 * children (a list) of the given object.
 				 */
 
     virtual int count_children(Objid) = 0;
@@ -406,10 +413,8 @@ public:
     virtual int is_user(Objid oid) = 0;
 
     virtual Var all_users(void) = 0;
-				/* all_users() does not change the reference
-				 * count of the `users' list maintained by this
-				 * module.  The caller should thus var_ref() it
-				 * to make it persistent.
+				/* Returns a new reference to the list of all
+				 * objects with the FLAG_USER flag.
 				 */
 
     virtual int object_isa(Var, Var) = 0;
@@ -421,10 +426,8 @@ public:
 				 * to OBJ) iff (1) no property named PNAME
 				 * already exists on OBJ or one of its
 				 * ancestors or descendants, and (2) PNAME does
-				 * not name any built-in property.  This
-				 * function does not change the reference count
-				 * of VALUE, so the caller should var_ref() it
-				 * if the caller's reference is to persist.
+				 * not name any built-in property.  Takes
+				 * ownership of VALUE.
 				 * FLAGS should be the result of ORing together
 				 * zero or more elements of `db_prop_flag'.
 				 */
@@ -475,15 +478,10 @@ public:
 				 * the given object.  If `value' is non-null,
 				 * then the value of the named property (after
 				 * skipping over any `clear' slots up the
-				 * ancestor list) will be stored through it.
-				 * For non-built-in properties, the reference
-				 * count of the value is not changed by this
-				 * function, so the caller should var_ref() it
-				 * if it is to be persistent; some built-in
-				 * properties have freshly generated values, so
-				 * the caller should free_var() the value in
-				 * the built-in case if it is *not* to be
-				 * persistent.  The result is empty iff there
+				 * ancestor list) will be stored through it as
+				 * a new reference, which the caller must free.
+				 * Nothing is stored if there is no such
+				 * property.  The result is empty iff there
 				 * is no such property on the object.  The
 				 * `built_in' field in the result is not
 				 * BP_NONE iff the named property is one built
@@ -494,15 +492,9 @@ public:
     virtual Var property_value(const PropRef&) = 0;
 
     virtual void set_property_value(const PropRef&, Var) = 0;
-				/* For non-built-in properties, these functions
-				 * do not change the reference count of the
-				 * value they accept/return, so the caller
-				 * should var_ref() the value if it is to be
-				 * persistent.  Some built-in properties have
-				 * freshly generated values, so the caller
-				 * should free_var() the value in the built-in
-				 * case if it is *not* to be persistent.
-				 * The server will panic if
+				/* property_value() returns a new reference;
+				 * set_property_value() takes ownership of the
+				 * value.  The server will panic if
 				 * `set_property_value()' is called with an
 				 * illegal value for a built-in property.
 				 */
@@ -613,10 +605,9 @@ public:
     virtual const char *verb_names(const VerbRef&) = 0;
 
     virtual void set_verb_names(const VerbRef&, const char *) = 0;
-				/* These functions do not change the reference
-				 * count of the string they accept/return.
-				 * Thus, the caller should str_ref() it if it
-				 * is to be persistent.
+				/* verb_names() returns a new reference;
+				 * set_verb_names() takes ownership of the
+				 * string.
 				 */
 
     virtual Objid verb_owner(const VerbRef&) = 0;
@@ -630,10 +621,10 @@ public:
     virtual Program *verb_program(const VerbRef&) = 0;
 
     virtual void set_verb_program(const VerbRef&, Program *) = 0;
-				/* These functions do not change the reference
-				 * count of the program they accept/return.
-				 * Thus, the caller should program_ref() it if
-				 * it is to be persistent.
+				/* verb_program() returns a new reference (to
+				 * an empty program if the verb has none);
+				 * set_verb_program() takes ownership of the
+				 * program.
 				 */
 
     virtual void verb_arg_specs(const VerbRef& h,
