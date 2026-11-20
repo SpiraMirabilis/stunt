@@ -672,12 +672,10 @@ main_loop(void)
 	    run_server_task(-1, Var::new_obj(SYSTEM_OBJECT), "checkpoint_started",
 			    new_list(0), "", 0);
 	    network_process_io(0);
-#ifdef UNFORKED_CHECKPOINTS
-	    call_checkpoint_notifier(db->flush(FLUSH_ALL_NOW));
-#else
-	    if (!db->flush(FLUSH_ALL_NOW))
+	    if (!db->checkpoints_fork())
+		call_checkpoint_notifier(db->flush(FLUSH_ALL_NOW));
+	    else if (!db->flush(FLUSH_ALL_NOW))
 		call_checkpoint_notifier(0);
-#endif
 	    set_checkpoint_timer(0);
 	}
 #ifndef UNFORKED_CHECKPOINTS
@@ -1585,7 +1583,7 @@ main(int argc, char **argv)
     const char *script_line = 0;
     int script_file_first = 0;
     int emergency = 0;
-    int dump_jsonl = 0;
+    const char *dump_format = nullptr;
     Var desc;
     slistener *l;
 
@@ -1600,7 +1598,13 @@ main(int argc, char **argv)
 	    emergency = 1;
 	    break;
 	case 'J':		/* Write the database as JSONL */
-	    dump_jsonl = 1;
+	    dump_format = "jsonl";
+	    break;
+	case 'S':		/* Write the database as SQLite */
+	    dump_format = "sqlite";
+	    break;
+	case 'T':		/* Write the database as text */
+	    dump_format = "text";
 	    break;
 	case 'l':		/* Specified log file */
 	    if (argc > 1) {
@@ -1659,7 +1663,16 @@ main(int argc, char **argv)
 
     build_prep_table();
 
-    db = create_database("flatfile");
+    {
+	const char *backend = select_backend(argc > 0 ? argv[0] : nullptr,
+					     dump_format);
+
+	if (!(db = create_database(backend))) {
+	    fprintf(stderr, "This server was built without the %s database backend.\n",
+		    backend);
+	    exit(1);
+	}
+    }
     {
 	RuntimeState state;
 
@@ -1671,22 +1684,27 @@ main(int argc, char **argv)
 	state.read_connections = read_active_connections;
 	db->set_runtime_state(state);
     }
-    if (dump_jsonl && !db->set_dump_format("jsonl")) {
-	fprintf(stderr, "This database backend cannot write JSONL dumps.\n");
+    if (dump_format && !db->set_dump_format(dump_format)) {
+	fprintf(stderr, "This database backend cannot write %s databases.\n",
+		dump_format);
 	exit(1);
     }
 
     if ((emergency && (script_file || script_line))
 	|| !db->initialize(&argc, &argv)
 	|| !network_initialize(argc, argv, &desc)) {
-	fprintf(stderr, "Usage: %s [-e] [-J] [-f script-file] [-c script-line] [-l log-file] %s %s\n",
+	fprintf(stderr, "Usage: %s [-e] [-J|-S|-T] [-f script-file] [-c script-line] [-l log-file] %s %s\n",
 		this_program, db->usage_string(), network_usage_string());
 	fprintf(stderr, "Options:\n");
 	fprintf(stderr, "\t-e\t\temergency wizard mode\n");
 	fprintf(stderr, "\t-f\t\tfile to load and pass to `#0:do_start_script()'\n");
 	fprintf(stderr, "\t-c\t\tline to pass to `#0:do_start_script()'\n");
 	fprintf(stderr, "\t-l\t\toptional log file\n");
-	fprintf(stderr, "\t-J\t\twrite the database in JSONL format (input format is detected)\n\n");
+	fprintf(stderr, "\t-J\t\twrite the database in JSONL format\n");
+	fprintf(stderr, "\t-S\t\twrite the database in SQLite format\n");
+	fprintf(stderr, "\t-T\t\twrite the database in text format\n");
+	fprintf(stderr, "\t\t\t(the input format is detected; by default an SQLite\n");
+	fprintf(stderr, "\t\t\tdatabase is written as SQLite, anything else as text)\n\n");
 	fprintf(stderr, "The emergency mode switch (-e) may not be used with either the file (-f) or line (-c) options.\n\n");
 	fprintf(stderr, "Both the file and line options may be specified. Their order on the command line determines the order of their invocation.\n\n");
 	fprintf(stderr, "Examples: \n");

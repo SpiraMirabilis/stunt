@@ -406,7 +406,7 @@ FlatFileDatabase::json_gen_value(JsonWriter& g, Var v)
 	}
 	break;
     case TYPE_ANON:
-	gen_tagged_int(g, "anon", priv_anon_dump_id(v));
+	gen_tagged_int(g, "anon", anon_ref_id(v));
 	break;
     case TYPE_CLEAR:
 	gen_tagged_true(g, "clear");
@@ -1085,7 +1085,7 @@ FlatFileDatabase::json_value(const JNode& n)
 		}
 		return r;
 	    } else if (tag == "anon") {
-		return priv_anon_from_dump_id(as_int(v));
+		return anon_from_ref_id(as_int(v));
 	    } else if (tag == "clear") {
 		r.type = TYPE_CLEAR;
 		return r;

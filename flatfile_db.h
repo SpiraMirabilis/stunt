@@ -150,6 +150,11 @@ public:
     int initialize(int *pargc, char ***pargv) override;
     int load(void) override;
     int flush(enum db_flush_type type) override;
+#ifdef UNFORKED_CHECKPOINTS
+    bool checkpoints_fork(void) override { return false; }
+#else
+    bool checkpoints_fork(void) override { return true; }
+#endif
     int32 disk_size(void) override;
     void shutdown(void) override;
     int valid(Objid oid) override;
@@ -232,9 +237,44 @@ public:
     Var all_locations(Var, bool) override;
     Var all_contents(Var, bool) override;
 
+    /* Everything below is shared with subclasses that persist the same
+     * in-memory object graph differently (see sqlite_db.h).
+     */
+protected:
+    /* Change notification.  The flat file writes everything at once and
+     * ignores these; an incremental backend uses them to find out what to
+     * write.  They are called after the change has been made (except
+     * note_destroyed(), which is called while the object is still
+     * intact), for permanent and anonymous objects alike.
+     */
+    enum {
+	CH_OBJECT   = 01,	/* name, owner, flags, location, contents,
+				 * parents or children */
+	CH_PROPDEFS = 02,	/* the propdefs defined on the object */
+	CH_PROPVALS = 04,	/* the layout (or all) of the property values */
+	CH_VERBS    = 010,	/* the set or order of the verbs */
+	CH_ALL      = 017
+    };
+    virtual void note_changed(Object *o, unsigned parts) {}
+    virtual void note_changed_slot(Object *o, int slot) {}
+				/* one property value (value, owner or perms) */
+    virtual void note_changed_verb(Object *o, int index) {}
+				/* one verb (names, owner, flags, arg specs
+				 * or program) */
+    virtual void note_destroyed(Object *o) {}
+    virtual void note_all_changed(void) {}
+				/* e.g. after renumbering an object */
+
+    /* How anonymous objects are referred to in JSON-encoded values. */
+    virtual Objid anon_ref_id(Var v) { return priv_anon_dump_id(v); }
+    virtual Var anon_from_ref_id(Objid id)
+	{ return priv_anon_from_dump_id(id); }
+
 private:
     FlatFileDatabase(const FlatFileDatabase&);
     FlatFileDatabase& operator=(const FlatFileDatabase&);
+
+protected:
 
     /* A verb cache entry.  The cache is flushed whenever anything
      * changes that could affect lookup, so raw pointers are safe here.

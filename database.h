@@ -230,6 +230,15 @@ public:
 				 * argument.  Returns true on success.
 				 */
 
+    virtual bool checkpoints_fork(void) { return false; }
+				/* True iff flush(FLUSH_ALL_NOW) forks a
+				 * child process to do the work, so that the
+				 * server learns whether the checkpoint
+				 * succeeded only when the child exits.
+				 * Otherwise the checkpoint is complete when
+				 * flush() returns.
+				 */
+
     virtual int32 disk_size(void) = 0;
 				/* Return the total size, in bytes, of the most
 				 * recent full representation of the database
@@ -693,6 +702,15 @@ extern Database *create_database(const char *backend);
 				/* Returns a new, uninitialized database of the
 				 * named BACKEND, or null if there is no such
 				 * backend.
+				 */
+
+extern const char *select_backend(const char *input_db,
+				  const char *dump_format);
+				/* Returns the name of the backend that should
+				 * load INPUT_DB (which may be null) and write
+				 * it in DUMP_FORMAT (null for the default):
+				 * "sqlite" if either is an SQLite database,
+				 * otherwise "flatfile".
 				 */
 
 #endif				/* !Database_h */
