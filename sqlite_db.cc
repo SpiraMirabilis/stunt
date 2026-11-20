@@ -1,8 +1,10 @@
 /*****************************************************************************
- * The SQLite database backend: opening, loading, saving and the external
- * interface.  See sqlite_db.h.
+ * The SQLite database backend: building and committing batches, the writer
+ * thread, anonymous objects and the external interface.  See sqlite_db.h.
  *****************************************************************************/
 
+#include <pthread.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -16,207 +18,31 @@
 #include "dbio.h"
 #include "list.h"
 #include "log.h"
+#include "map.h"
+#include "server.h"
 #include "sqlite_db.h"
 #include "storage.h"
 #include "str_intern.h"
 #include "utils.h"
+#include "version.h"
 
-
-/*********** Statements ***********/
-
-SqliteDatabase::Stmt::Stmt(SqliteDatabase *d, const char *sql)
-    : db(d), st(nullptr), owned(false)
+static double
+now_seconds(void)
 {
-    auto it = db->stmts.find(sql);
+    struct timespec ts;
 
-    if (it != db->stmts.end() && !db->busy.count(it->second))
-	st = it->second;
-    else {
-	if (sqlite3_prepare_v2(db->dbh, sql, -1, &st, nullptr) != SQLITE_OK) {
-	    db->db_error(sql);
-	    st = nullptr;
-	    return;
-	}
-	if (it == db->stmts.end())
-	    db->stmts[sql] = st;
-	else
-	    owned = true;	/* the cached one is in use */
-    }
-    if (!owned)
-	db->busy.insert(st);
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec + ts.tv_nsec / 1e9;
 }
-
-SqliteDatabase::Stmt::~Stmt()
-{
-    if (!st)
-	return;
-    if (owned)
-	sqlite3_finalize(st);
-    else {
-	sqlite3_reset(st);
-	sqlite3_clear_bindings(st);
-	db->busy.erase(st);
-    }
-}
-
-bool
-SqliteDatabase::Stmt::done(void)
-{
-    int rc = step();
-
-    if (st)
-	sqlite3_reset(st);
-    if (rc != SQLITE_DONE) {
-	db->db_error("executing a statement");
-	return false;
-    }
-    return true;
-}
-
-void
-SqliteDatabase::db_error(const char *what)
-{
-    errlog("SQLITE: Error %s: %s\n", what,
-	   dbh ? sqlite3_errmsg(dbh) : "database not open");
-}
-
-bool
-SqliteDatabase::exec(const char *sql)
-{
-    char *msg = nullptr;
-
-    if (sqlite3_exec(dbh, sql, nullptr, nullptr, &msg) != SQLITE_OK) {
-	errlog("SQLITE: Error executing `%.60s': %s\n", sql,
-	       msg ? msg : sqlite3_errmsg(dbh));
-	sqlite3_free(msg);
-	return false;
-    }
-    return true;
-}
-
-
-/*********** Opening and saving ***********/
 
 SqliteDatabase::~SqliteDatabase()
 {
-    close_db();
-}
-
-bool
-SqliteDatabase::open_db(const char *path, bool create)
-{
-    int flags = SQLITE_OPEN_READWRITE | (create ? SQLITE_OPEN_CREATE : 0);
-
-    if (sqlite3_open_v2(path, &dbh, flags, nullptr) != SQLITE_OK) {
-	errlog("SQLITE: Cannot open %s: %s\n", path,
-	       dbh ? sqlite3_errmsg(dbh) : "out of memory");
-	close_db();
-	return false;
-    }
-    sqlite3_busy_timeout(dbh, 5000);
-    if (!exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")) {
-	close_db();
-	return false;
-    }
-    return true;
-}
-
-void
-SqliteDatabase::close_db(void)
-{
-    for (auto& s : stmts)
-	sqlite3_finalize(s.second);
-    stmts.clear();
-    busy.clear();
-    if (dbh) {
-	sqlite3_close(dbh);
-	dbh = nullptr;
-    }
-}
-
-/* Replaces the database's contents with the whole in-memory database.
- * Must be called inside a transaction.
- */
-bool
-SqliteDatabase::write_everything(void)
-{
-    bool ok;
-
-    ok = exec("DELETE FROM meta; DELETE FROM runtime; DELETE FROM objects;"
-	      " DELETE FROM propdefs; DELETE FROM verbs; DELETE FROM propvals;");
-
-    sqlite_io = full_pass = true;
-    anon_queue.clear();
-    anon_queued.clear();
-
-    std::string rt[3];
-    if (ok) {
-	rt[0] = capture_runtime_text(runtime.write_pending_finalization);
-	rt[1] = capture_runtime_text(runtime.write_task_queue);
-	rt[2] = capture_runtime_text(runtime.write_connections);
-	ok = write_runtime(rt[0], rt[1], rt[2]);
-    }
-
-    Objid last = last_used_objid();
-    for (Objid oid = 0; ok && oid <= last; oid++)
-	if (valid(oid))
-	    ok = write_object(objects[oid], oid);
-    for (size_t i = 0; ok && i < anon_queue.size(); i++)
-	if (anon_queue[i])
-	    ok = write_object(anon_queue[i], -anon_numbers[anon_queue[i]]);
-    if (ok)
-	ok = write_meta(true);
-
-    sqlite_io = full_pass = false;
-    anon_queue.clear();
-    anon_queued.clear();
-
-    if (ok && !audit_pass) {
-	for (int i = 0; i < 3; i++)
-	    last_runtime[i] = rt[i];
-	runtime_written = true;
-    }
-
-    return ok;
-}
-
-/* Writes the whole in-memory database, replacing the current contents,
- * in one transaction.
- */
-bool
-SqliteDatabase::save_all(const char *reason)
-{
-    bool ok;
-
-    oklog("%s on %s ...\n", reason, db_path);
-
-    if (!exec("BEGIN IMMEDIATE"))
-	return false;
-    ok = write_everything();
-    if (ok)
-	ok = exec("COMMIT");
-    if (!ok) {
-	exec("ROLLBACK");
-	errlog("%s on %s failed\n", reason, db_path);
-	return false;
-    }
-    forget_changes();
-
-    oklog("%s on %s finished (%d objects)\n", reason, db_path,
-	  last_used_objid() + 1);
-    return true;
-}
-
-void
-SqliteDatabase::forget_changes(void)
-{
-    dirty.clear();
-    deleted_rows.clear();
-    everything_changed = false;
+    if (writer.joinable())
+	stop_writer();
 }
 
 
-/*********** Incremental commits ***********/
+/*********** Change tracking ***********/
 
 void
 SqliteDatabase::note_changed(Object *o, unsigned parts)
@@ -250,6 +76,7 @@ SqliteDatabase::note_destroyed(Object *o)
     if (o->id > NOTHING || rowid != 0)
 	deleted_rows.insert(rowid);
     dirty.erase(o);
+    forget_in_flight(o);
 }
 
 void
@@ -259,294 +86,588 @@ SqliteDatabase::note_all_changed(void)
 	everything_changed = true;
 }
 
-/* Writes the changes recorded since the last commit, given the current
- * runtime state RT, and commits the transaction begun by the caller.  On
- * failure, the transaction is rolled back and the changes stay recorded
- * for the next attempt.
+/* Object O is going away: drop it from the bookkeeping of the batch in
+ * flight, so that a failed batch doesn't bring it back.  (The writer never
+ * looks at the bookkeeping, and the batch's rows don't point at O.)
  */
-bool
-SqliteDatabase::commit_changes(const std::string *rt)
+void
+SqliteDatabase::forget_in_flight(Object *o)
 {
-    std::unordered_map<Object *, Dirty> work;
-    std::set<sqlite3_int64> deleted = deleted_rows;
-    bool ok = true;
+    Batch *b = in_flight;
 
-    if (everything_changed) {
-	ok = write_everything() && exec("COMMIT");
-	if (!ok) {
-	    exec("ROLLBACK");
-	    runtime_written = false;
-	    last_meta.clear();
-	    return false;
+    if (!b)
+	return;
+    b->work_parts.erase(o);
+    b->work_slots.erase(o);
+    b->work_verbs.erase(o);
+    for (Object *&g : b->gone)
+	if (g == o)
+	    g = nullptr;
+    for (Object *&n : b->numbered)
+	if (n == o)
+	    n = nullptr;
+}
+
+
+/*********** Building batches (main thread) ***********/
+
+/* Numbers the anonymous objects V refers to (see anon_ref_id(), which
+ * queues new ones for writing) and records the numbers for the writer.
+ */
+void
+SqliteDatabase::number_anons(Batch& b, Var v)
+{
+    switch ((int) v.type) {
+    case TYPE_ANON:
+	if (!b.anon_refs.count(v.v.anon))
+	    b.anon_refs[v.v.anon] = anon_ref_id(v);
+	break;
+    case TYPE_LIST:
+	for (int i = 1; i <= v.v.list[0].v.num; i++)
+	    if (v.v.list[i].is_collection())
+		number_anons(b, v.v.list[i]);
+	break;
+    case TYPE_MAP:
+	{
+	    std::pair<SqliteDatabase *, Batch *> d(this, &b);
+
+	    mapforeach(v, [](Var key, Var value, void *data, int) -> int {
+		    auto *d = (std::pair<SqliteDatabase *, Batch *> *) data;
+
+		    if (key.is_collection())
+			d->first->number_anons(*d->second, key);
+		    if (value.is_collection())
+			d->first->number_anons(*d->second, value);
+		    return 0;
+		}, &d);
 	}
-	forget_changes();
-	return true;
+	break;
+    }
+}
+
+/* Returns a reference to V for batch B, with an iterator replaced by its
+ * current value (as the text format stores it).
+ */
+Var
+SqliteDatabase::snapshot_value(Batch& b, Var v)
+{
+    if (v.type == TYPE_ITER) {
+	var_pair pair;
+
+	v = iterget(v, &pair) ? pair.a : clear;
+    }
+    if (v.is_collection())
+	number_anons(b, v);
+    return var_ref(v);
+}
+
+/* Adds the given parts of object O, stored as ROWID, to batch B: all of
+ * them for CH_ALL; otherwise also the single property values SLOTS and
+ * verbs VERBS (either may be null).
+ */
+void
+SqliteDatabase::snapshot_object(Batch& b, Object *o, sqlite3_int64 rowid,
+				unsigned parts, const std::set<int> *slots,
+				const std::set<int> *verbs)
+{
+    bool all = (parts & CH_ALL) == CH_ALL;
+
+    if (!b.full) {
+	unsigned del = all ? CH_ALL : (parts & (CH_VERBS | CH_PROPDEFS
+						 | CH_PROPVALS));
+	if (del)
+	    b.deletes.push_back(Batch::Delete{rowid, del});
     }
 
-    /* Anonymous objects that have become invalid (by being recycled, or
-     * by changes to their ancestors) are no longer stored, and stored
-     * references to them become references to an invalid object, which is
-     * how a full rewrite stores them (and how they load).
-     */
-    std::vector<Object *> gone;
-    for (auto& a : anon_numbers)
-	if (!anon_still_valid(a.first))
-	    gone.push_back(a.first);
-    for (Object *o : gone) {
-	sqlite3_int64 n = anon_numbers[o];
-	std::string tag = "{\"anon\":" + std::to_string(n) + "}";
-	Stmt s(this, "UPDATE propvals SET value = CASE WHEN type = ?1 THEN -1"
-		     " ELSE replace(value, ?2, '{\"anon\":-1}') END"
-		     " WHERE (type = ?1 AND value = ?3)"
-		     " OR (type IN (?4, ?5) AND instr(value, ?2) > 0)");
+    if (parts & CH_OBJECT) {
+	Batch::ObjRow r;
 
-	s.bind_int(1, _TYPE_ANON);
-	s.bind_text(2, tag.c_str());
-	s.bind_int(3, n);
-	s.bind_int(4, _TYPE_LIST);
-	s.bind_int(5, _TYPE_MAP);
-	ok = ok && s.done();
-	deleted.insert(-n);
+	r.id = rowid;
+	r.name = str_ref(o->name);
+	r.flags = o->flags;
+	r.owner = o->owner;
+	r.location = o->location.v.obj;
+	r.contents = var_ref(o->contents);
+	r.parents = var_ref(o->parents);
+	r.children = var_ref(o->children);
+	b.objs.push_back(r);
     }
 
-    /* Changing an object's propdefs (renaming one, in particular) changes
-     * the keys of its descendants' property values.
-     */
-    std::vector<Object *> redefined;
-    for (auto& d : dirty)
-	if (d.second.parts & CH_PROPDEFS)
-	    redefined.push_back(d.first);
-    for (Object *o : redefined) {
-	Var obj = object_var(o);
+    auto add_verb = [&](int i) {
+	Verbdef *v = &o->verbdefs[i];
+	unsigned short perms = (unsigned short) v->perms;
+	Batch::VerbRow r;
 
-	if (TYPE_OBJ == obj.type) {
-	    Var kid, kids = descendants(obj, false);
-	    int i, c;
+	r.object = rowid;
+	r.idx = i;
+	r.names = str_ref(v->name);
+	r.owner = v->owner;
+	r.flags = perms & ~((OBJMASK << DOBJSHIFT) | (OBJMASK << IOBJSHIFT));
+	r.dobj = (perms >> DOBJSHIFT) & OBJMASK;
+	r.prep = v->prep;
+	r.iobj = (perms >> IOBJSHIFT) & OBJMASK;
+	r.has_code = v->program != nullptr;
+	if (r.has_code)
+	    r.code = program_source(v->program);
+	b.verbs.push_back(std::move(r));
+    };
+    if (parts & CH_VERBS) {
+	for (int i = 0; i < o->nverbdefs; i++)
+	    add_verb(i);
+    } else if (verbs)
+	for (int i : *verbs)
+	    if (i < o->nverbdefs)
+		add_verb(i);
 
-	    FOR_EACH(kid, kids, i, c)
-		dirty[priv_find_object(kid.v.obj)].parts |= CH_PROPVALS;
-	    free_var(kids);
+    if (parts & CH_PROPDEFS)
+	for (int i = 0; i < o->propdefs.cur_length; i++)
+	    b.propdefs.push_back(Batch::PropdefRow{rowid, i,
+						   str_ref(o->propdefs.l[i].name)});
+
+    if ((parts & CH_PROPVALS) || (slots && !slots->empty())) {
+	std::vector<std::pair<Object *, int> > layout;
+
+	priv_property_layout(o, layout);
+	if (layout.size() != o->nval) {
+	    errlog("SQLITE: Object %lld has %u property values but %u "
+		   "property slots; not writing them\n", (long long) rowid,
+		   o->nval, (unsigned) layout.size());
+	    return;
 	}
-	for (auto& a : anon_numbers) {
-	    Var anon;
+	auto add_propval = [&](unsigned i) {
+	    Object *definer = layout[i].first;
+	    Pval *p = &o->propval[i];
+	    Batch::PropvalRow r;
 
-	    anon.type = TYPE_ANON;
-	    anon.v.anon = static_cast<AnonObject *>(a.first);
-	    if (a.first != o && anon_still_valid(a.first) && object_isa(anon, obj))
-		dirty[a.first].parts |= CH_PROPVALS;
-	}
-    }
-
-    /* Changes made while writing (none are expected) are left for the
-     * next commit.
-     */
-    work.swap(dirty);
-    for (Object *o : gone)
-	work.erase(o);
-
-    sqlite_io = true;
-    full_pass = false;
-
-    bool rt_changed = !runtime_written || rt[0] != last_runtime[0]
-		      || rt[1] != last_runtime[1] || rt[2] != last_runtime[2];
-    if (ok && rt_changed)
-	ok = write_runtime(rt[0], rt[1], rt[2]);
-
-    for (sqlite3_int64 rowid : deleted)
-	if (ok)
-	    ok = delete_rows(rowid, CH_ALL);
-
-    for (auto& w : work) {
-	Object *o = w.first;
-	Dirty& d = w.second;
-	sqlite3_int64 rowid = rowid_of(o);
-
-	if (!ok)
-	    break;
-	if (o->id == NOTHING && rowid == 0)
-	    continue;		/* an anonymous object not (yet) stored */
-
-	if ((d.parts & CH_ALL) == CH_ALL) {
-	    ok = delete_rows(rowid, CH_ALL) && write_object(o, rowid);
-	    continue;
-	}
-	if (d.parts & CH_OBJECT)
-	    ok = write_object_row(o, rowid);
-	if (ok && (d.parts & CH_VERBS)) {
-	    ok = delete_rows(rowid, CH_VERBS);
-	    for (int i = 0; ok && i < o->nverbdefs; i++)
-		ok = write_verb(o, rowid, i);
+	    r.object = rowid;
+	    r.definer = definer == o ? rowid : rowid_of(definer);
+	    r.name = str_ref(definer->propdefs.l[layout[i].second].name);
+	    r.owner = p->owner;
+	    r.perms = p->perms;
+	    r.value = snapshot_value(b, p->var);
+	    b.propvals.push_back(r);
+	};
+	if (parts & CH_PROPVALS) {
+	    for (unsigned i = 0; i < o->nval; i++)
+		add_propval(i);
 	} else
-	    for (int i : d.verbs)
-		if (ok && i < o->nverbdefs)
-		    ok = write_verb(o, rowid, i);
-	if (ok && (d.parts & CH_PROPDEFS)) {
-	    ok = delete_rows(rowid, CH_PROPDEFS);
-	    for (int i = 0; ok && i < o->propdefs.cur_length; i++)
-		ok = write_propdef(o, rowid, i);
-	}
-	if (ok && ((d.parts & CH_PROPVALS) || !d.slots.empty())) {
-	    std::vector<std::pair<Object *, int> > layout;
+	    for (int i : *slots)
+		if ((unsigned) i < o->nval)
+		    add_propval(i);
+    }
+}
 
-	    ok = property_layout(o, rowid, layout);
-	    if (ok && (d.parts & CH_PROPVALS)) {
-		ok = delete_rows(rowid, CH_PROPVALS);
-		for (unsigned i = 0; ok && i < o->nval; i++)
-		    ok = write_propval(o, rowid, i, layout);
-	    } else
-		for (int i : d.slots)
-		    if (ok && (unsigned) i < o->nval)
-			ok = write_propval(o, rowid, i, layout);
+std::string
+SqliteDatabase::meta_fingerprint(void)
+{
+    return std::to_string(last_used_objid()) + " "
+	   + std::to_string(next_anon) + " " + json_encode_value(all_users_list);
+}
+
+/* Takes a snapshot of the recorded changes (or, if FULL, of everything)
+ * as a new batch, moving the changes into the batch's bookkeeping.
+ * Returns null if there is nothing to write.  With AUDIT, builds a full
+ * batch for comparison without touching any bookkeeping.
+ */
+Batch *
+SqliteDatabase::build_batch(bool full, bool audit)
+{
+    double t0 = now_seconds();
+    Batch *b = new Batch;
+
+    b->full = full;
+    sqlite_io = true;
+    full_pass = full;
+    audit_pass = audit;
+    anon_queue.clear();
+    anon_queued.clear();
+
+    /* The runtime state comes first: it may refer to anonymous objects
+     * for the first time, which then have to be written too.
+     */
+    for (int i = 0; i < 3; i++)
+	b->runtime[i] = capture_runtime_text(i == 0 ? runtime.write_pending_finalization
+					     : i == 1 ? runtime.write_task_queue
+					     : runtime.write_connections);
+
+    if (full) {
+	if (!audit) {
+	    b->everything = everything_changed;
+	    everything_changed = false;
+	    for (auto& d : dirty) {
+		b->work_parts[d.first] = d.second.parts;
+		b->work_slots[d.first] = d.second.slots;
+		b->work_verbs[d.first] = d.second.verbs;
+	    }
+	    dirty.clear();
+	    b->deleted.swap(deleted_rows);
+	}
+	b->write_runtime = true;
+	Objid last = last_used_objid();
+	for (Objid oid = 0; oid <= last; oid++)
+	    if (valid(oid))
+		snapshot_object(*b, objects[oid], oid, CH_ALL, nullptr, nullptr);
+    } else {
+	/* Anonymous objects that have become invalid (by being recycled,
+	 * or by changes to their ancestors) are no longer stored.
+	 */
+	for (auto& a : anon_numbers)
+	    if (!anon_still_valid(a.first)) {
+		b->gone.push_back(a.first);
+		b->gone_anons.push_back(a.second);
+	    }
+
+	/* Changing an object's propdefs (renaming one, in particular)
+	 * changes the keys of its descendants' property values.
+	 */
+	std::vector<Object *> redefined;
+	for (auto& d : dirty)
+	    if (d.second.parts & CH_PROPDEFS)
+		redefined.push_back(d.first);
+	for (Object *o : redefined) {
+	    Var obj = object_var(o);
+
+	    if (TYPE_OBJ == obj.type) {
+		Var kid, kids = descendants(obj, false);
+		int i, c;
+
+		FOR_EACH(kid, kids, i, c)
+		    dirty[priv_find_object(kid.v.obj)].parts |= CH_PROPVALS;
+		free_var(kids);
+	    }
+	    for (auto& a : anon_numbers) {
+		Var anon;
+
+		anon.type = TYPE_ANON;
+		anon.v.anon = static_cast<AnonObject *>(a.first);
+		if (a.first != o && anon_still_valid(a.first)
+		    && object_isa(anon, obj))
+		    dirty[a.first].parts |= CH_PROPVALS;
+	    }
+	}
+
+	std::unordered_map<Object *, Dirty> work;
+	work.swap(dirty);
+	for (Object *o : b->gone)
+	    work.erase(o);
+	b->deleted.swap(deleted_rows);
+	for (sqlite3_int64 n : b->gone_anons)
+	    b->deleted.insert(-n);
+
+	b->write_runtime = !runtime_written
+			   || b->runtime[0] != last_runtime[0]
+			   || b->runtime[1] != last_runtime[1]
+			   || b->runtime[2] != last_runtime[2];
+
+	for (sqlite3_int64 rowid : b->deleted)
+	    b->deletes.push_back(Batch::Delete{rowid, CH_ALL});
+
+	for (auto& w : work) {
+	    Object *o = w.first;
+	    Dirty& d = w.second;
+	    sqlite3_int64 rowid = rowid_of(o);
+
+	    if (o->id == NOTHING && rowid == 0)
+		continue;	/* an anonymous object not (yet) stored */
+	    snapshot_object(*b, o, rowid, d.parts, &d.slots, &d.verbs);
+	    b->work_parts[o] = d.parts;
+	    b->work_slots[o] = std::move(d.slots);
+	    b->work_verbs[o] = std::move(d.verbs);
 	}
     }
 
-    /* Anonymous objects referred to for the first time. */
-    for (size_t i = 0; ok && i < anon_queue.size(); i++)
-	if (anon_queue[i])
-	    ok = write_object(anon_queue[i], -anon_numbers[anon_queue[i]]);
+    /* Anonymous objects referred to for the first time (or, in a full
+     * batch, at all); snapshotting them may queue more.
+     */
+    for (size_t i = 0; i < anon_queue.size(); i++) {
+	Object *o = anon_queue[i];
 
-    if (ok)
-	ok = write_meta(false);
-
-    sqlite_io = false;
-
-    if (ok)
-	ok = exec("COMMIT");
-
-    if (ok) {
-	for (Object *o : gone)
-	    anon_numbers.erase(o);
-	deleted_rows.clear();
-	if (rt_changed) {
-	    for (int i = 0; i < 3; i++)
-		last_runtime[i] = rt[i];
-	    runtime_written = true;
-	}
-    } else {
-	exec("ROLLBACK");
-	/* Keep everything for the next attempt.  Objects given numbers in
-	 * this attempt keep them, but still have to be written.
-	 */
-	for (auto& w : work) {
-	    Dirty& d = dirty[w.first];
-	    d.parts |= w.second.parts;
-	    d.slots.insert(w.second.slots.begin(), w.second.slots.end());
-	    d.verbs.insert(w.second.verbs.begin(), w.second.verbs.end());
-	}
-	for (Object *o : anon_queue)
-	    if (o)
-		dirty[o].parts |= CH_ALL;
-	last_meta.clear();
+	if (!o)
+	    continue;
+	if (!full)
+	    b->numbered.push_back(o);
+	snapshot_object(*b, o, -anon_numbers[o], CH_ALL, nullptr, nullptr);
     }
     anon_queue.clear();
     anon_queued.clear();
 
+    b->meta_fp = meta_fingerprint();
+    if (full || b->meta_fp != last_meta) {
+	b->write_meta = true;
+	b->meta_int = {
+	    {"schema_version", 1},
+	    {"db_version", current_db_version},
+	    {"last_used_objid", last_used_objid()},
+	    {"next_anon", next_anon},
+	};
+	b->meta_text = {
+	    {"codec", "json-1"},
+	    {"users", json_encode_value(all_users_list)},
+	};
+    }
+
+    sqlite_io = full_pass = audit_pass = false;
+
+    b->nchanged = b->work_parts.size() + b->deleted.size();
+    b->snapshot_seconds = now_seconds() - t0;
+
+    if (!full && b->deletes.empty() && b->objs.empty() && b->verbs.empty()
+	&& b->propdefs.empty() && b->propvals.empty() && !b->write_runtime
+	&& !b->write_meta && b->gone_anons.empty()) {
+	release_batch(b);
+	return nullptr;
+    }
+    return b;
+}
+
+void
+SqliteDatabase::release_batch(Batch *b)
+{
+    for (auto& r : b->objs) {
+	free_str(r.name);
+	free_var(r.contents);
+	free_var(r.parents);
+	free_var(r.children);
+    }
+    for (auto& r : b->verbs)
+	free_str(r.names);
+    for (auto& r : b->propdefs)
+	free_str(r.name);
+    for (auto& r : b->propvals) {
+	free_str(r.name);
+	free_var(r.value);
+    }
+    delete b;
+}
+
+/* Applies the outcome of batch B, which has been run, to the bookkeeping,
+ * logs it and releases it.  Returns whether it succeeded.
+ */
+bool
+SqliteDatabase::finish_batch(Batch *b)
+{
+    bool ok = b->ok;
+
+    if (ok) {
+	for (Object *o : b->gone)
+	    if (o)
+		anon_numbers.erase(o);
+	if (b->write_runtime) {
+	    for (int i = 0; i < 3; i++)
+		last_runtime[i] = b->runtime[i];
+	    runtime_written = true;
+	}
+	if (b->write_meta)
+	    last_meta = b->meta_fp;
+    } else {
+	/* Keep everything for the next attempt.  Objects numbered in this
+	 * batch keep their numbers, but still have to be written.
+	 */
+	errlog("SQLITE: %s on %s failed (%s); will retry\n", b->reason,
+	       db_path, b->error.c_str());
+	for (auto& w : b->work_parts) {
+	    Dirty& d = dirty[w.first];
+	    d.parts |= w.second;
+	    auto s = b->work_slots.find(w.first);
+	    if (s != b->work_slots.end())
+		d.slots.insert(s->second.begin(), s->second.end());
+	    auto v = b->work_verbs.find(w.first);
+	    if (v != b->work_verbs.end())
+		d.verbs.insert(v->second.begin(), v->second.end());
+	}
+	for (Object *o : b->numbered)
+	    if (o)
+		dirty[o].parts |= CH_ALL;
+	deleted_rows.insert(b->deleted.begin(), b->deleted.end());
+	if (b->everything)
+	    everything_changed = true;
+	last_meta.clear();
+    }
+
+    if (b->write_seconds >= 0.25 || b->snapshot_seconds >= 0.05
+	|| b->bytes >= 4 * 1024 * 1024 || audit_mode == AUDIT_EVERY)
+	oklog("SQLITE: %s: %s%u changed objects, %lu bytes; snapshot %.3f s, "
+	      "write %.3f s (%.3f s encoding lists and maps)\n",
+	      b->reason, b->full ? "all objects, " : "", (unsigned) b->nchanged,
+	      (unsigned long) b->bytes, b->snapshot_seconds, b->write_seconds,
+	      b->encode_seconds);
+
+    if (b->checkpoint)
+	server_checkpoint_finished(ok);
+
+    release_batch(b);
     return ok;
 }
 
-static double
-now_seconds(void)
-{
-    struct timespec ts;
 
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec + ts.tv_nsec / 1e9;
+/*********** The writer thread ***********/
+
+void
+SqliteDatabase::writer_main(void)
+{
+    std::unique_lock<std::mutex> lk(mu);
+
+    for (;;) {
+	cv.wait(lk, [this] { return pending != nullptr || stopping; });
+	if (pending) {
+	    Batch *b = pending;
+
+	    pending = nullptr;
+	    lk.unlock();
+	    run_batch(wconn, *b);
+	    lk.lock();
+	    completed = b;
+	    cv.notify_all();
+	} else
+	    break;
+    }
 }
 
-/* Commits the recorded changes and the runtime state in one transaction. */
 bool
-SqliteDatabase::commit(const char *reason)
+SqliteDatabase::start_writer(void)
 {
-    double start = now_seconds();
-    size_t nchanged = dirty.size() + deleted_rows.size();
-    bool everything = everything_changed;
-    bool ok;
-
-    /* The runtime state is captured first, to find out whether there is
-     * anything to commit at all.  (It may refer to anonymous objects for
-     * the first time, which then have to be written.)
-     */
-    std::string rt[3];
-    sqlite_io = true;
-    full_pass = false;
-    anon_queue.clear();
-    anon_queued.clear();
-    rt[0] = capture_runtime_text(runtime.write_pending_finalization);
-    rt[1] = capture_runtime_text(runtime.write_task_queue);
-    rt[2] = capture_runtime_text(runtime.write_connections);
-    sqlite_io = false;
-
-    if (!everything && dirty.empty() && deleted_rows.empty()
-	&& anon_queue.empty() && runtime_written && rt[0] == last_runtime[0]
-	&& rt[1] == last_runtime[1] && rt[2] == last_runtime[2]
-	&& meta_fingerprint() == last_meta) {
-	last_commit = now_seconds();
-	return true;		/* nothing to do */
-    }
-
-    bytes_written = 0;
-    encode_seconds = 0;
-    ok = exec("BEGIN IMMEDIATE");
-    if (ok)
-	ok = commit_changes(rt);
-    else {
-	for (Object *o : anon_queue)
-	    if (o)
-		dirty[o].parts |= CH_ALL;	/* numbered, but not written */
-	anon_queue.clear();
-	anon_queued.clear();
-    }
-    if (!ok) {
-	errlog("SQLITE: %s on %s failed; will retry\n", reason, db_path);
+    if (!wconn.open(db_path, false)) {
+	errlog("SQLITE: %s\n", wconn.error.c_str());
 	return false;
     }
+
+    /* The writer must not receive the server's signals; it inherits the
+     * signal mask in effect when it is created.
+     */
+    sigset_t all, old;
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &old);
+    writer = std::thread(&SqliteDatabase::writer_main, this);
+    pthread_sigmask(SIG_SETMASK, &old, nullptr);
+    return true;
+}
+
+void
+SqliteDatabase::stop_writer(void)
+{
+    {
+	std::lock_guard<std::mutex> lk(mu);
+	stopping = true;
+    }
+    cv.notify_all();
+    writer.join();
+    wconn.close();
+}
+
+void
+SqliteDatabase::submit(Batch *b)
+{
+    {
+	std::lock_guard<std::mutex> lk(mu);
+	pending = b;
+    }
+    in_flight = b;
+    cv.notify_all();
+}
+
+/* Returns the batch in flight if it has completed (waiting for it, if
+ * WAIT), or null.
+ */
+Batch *
+SqliteDatabase::reap(bool wait)
+{
+    if (!in_flight)
+	return nullptr;
+
+    std::unique_lock<std::mutex> lk(mu);
+    if (wait)
+	cv.wait(lk, [this] { return completed != nullptr; });
+    Batch *b = completed;
+    if (b) {
+	completed = nullptr;
+	in_flight = nullptr;
+    }
+    return b;
+}
+
+/* Runs batch B on connection C on this thread, and finishes it. */
+bool
+SqliteDatabase::run_sync(Batch *b, SqlConn& c)
+{
+    run_batch(c, *b);
+    return finish_batch(b);
+}
+
+/* Starts committing the recorded changes, as REASON, unless a batch is in
+ * flight already.  With WAIT, first waits for any batch in flight, and
+ * then for the new one.  With CHECKPOINT, the commit (perhaps the next
+ * one) is reported to the server as a checkpoint when it completes.
+ * Returns false if a batch that was waited for failed.
+ */
+bool
+SqliteDatabase::commit(const char *reason, bool wait, bool checkpoint)
+{
+    bool ok = true;
+
+    if (Batch *done = reap(wait))
+	ok = finish_batch(done);
+    if (checkpoint)
+	checkpoint_wanted = true;
+    if (in_flight)
+	return ok;		/* the next flush() will try again */
+
+    Batch *b = build_batch(everything_changed, false);
+
     last_commit = now_seconds();
+    if (!b) {
+	if (!checkpoint_wanted)
+	    return ok;
+	b = new Batch;		/* just checkpoint the WAL */
+    }
+    b->reason = reason;
+    if (checkpoint_wanted) {
+	b->checkpoint = true;
+	checkpoint_wanted = false;
+    }
+    submit(b);
 
-    double elapsed = last_commit - start;
-    if (elapsed >= 0.25 || bytes_written >= 4 * 1024 * 1024 || audit_mode)
-	oklog("SQLITE: %s: %s%u changed objects, %lu bytes in %.3f s "
-	      "(%.3f s encoding lists and maps)\n",
-	      reason, everything ? "all objects, " : "", (unsigned) nchanged,
-	      (unsigned long) bytes_written, elapsed, encode_seconds);
-
-    if (audit_mode && !audit()) {
-	errlog("SQLITE: AUDIT FAILED after %s\n", reason);
-	audit_failed = true;
+    if (wait || audit_mode == AUDIT_EVERY) {
+	ok = finish_batch(reap(true));
+	if (audit_mode == AUDIT_EVERY && !audit()) {
+	    errlog("SQLITE: AUDIT FAILED after %s\n", reason);
+	    audit_failed = true;
+	}
     }
 
-    return true;
+    return ok;
 }
 
 /* Checks that the database matches a full rewrite of the in-memory
  * database, written to a scratch in-memory database.  Rows of anonymous
  * objects that are no longer referenced may remain in the live database
  * (until the objects are freed), so only those are allowed to differ.
+ * There must be no batch in flight.
  */
 bool
 SqliteDatabase::audit(void)
 {
-    sqlite3 *live = dbh;
-    auto live_stmts = std::move(stmts);
-    auto live_busy = std::move(busy);
+    SqlConn mem;
     bool ok;
 
-    stmts.clear();
-    busy.clear();
-    dbh = nullptr;
-    if (sqlite3_open(":memory:", &dbh) != SQLITE_OK) {
-	errlog("SQLITE: AUDIT: cannot open a scratch database\n");
-	ok = false;
-    } else {
-	audit_pass = true;
-	ok = create_schema() && exec("BEGIN") && write_everything()
-	     && exec("COMMIT");
-	audit_pass = false;
+    if (!mem.open(":memory:", true) || !create_schema(mem)) {
+	errlog("SQLITE: AUDIT: cannot create a scratch database: %s\n",
+	       mem.error.c_str());
+	return false;
     }
+
+    Batch *b = build_batch(true, true);
+    ok = run_batch(mem, *b);
+    if (!ok)
+	errlog("SQLITE: AUDIT: writing the scratch database: %s\n",
+	       b->error.c_str());
+    release_batch(b);
 
     if (ok) {
 	std::string attach = std::string("ATTACH DATABASE '") + db_path
 			     + "' AS live";
-	ok = exec(attach.c_str());
+	ok = mem.exec(attach.c_str());
+	if (!ok)
+	    errlog("SQLITE: AUDIT: %s\n", mem.error.c_str());
     }
 
     static const char *checks[] = {
@@ -571,8 +692,8 @@ SqliteDatabase::audit(void)
 	sqlite3_stmt *st;
 	int n = 0;
 
-	if (sqlite3_prepare_v2(dbh, checks[i], -1, &st, nullptr) != SQLITE_OK) {
-	    db_error("auditing");
+	if (sqlite3_prepare_v2(mem.h, checks[i], -1, &st, nullptr) != SQLITE_OK) {
+	    errlog("SQLITE: AUDIT: %s\n", sqlite3_errmsg(mem.h));
 	    ok = false;
 	    break;
 	}
@@ -587,16 +708,11 @@ SqliteDatabase::audit(void)
 	    ok = false;
     }
 
-    for (auto& s : stmts)
-	sqlite3_finalize(s.second);
-    if (dbh)
-	sqlite3_close(dbh);
-    dbh = live;
-    stmts = std::move(live_stmts);
-    busy = std::move(live_busy);
-
-    return ok;
+    return ok && !audit_failed;
 }
+
+
+/*********** Creating the database ***********/
 
 static void
 remove_db_files(const std::string& path)
@@ -615,16 +731,23 @@ bool
 SqliteDatabase::create_new_db(void)
 {
     std::string tmp = std::string(db_path) + ".#new#";
+    SqlConn c;
 
+    oklog("CONVERTING on %s ...\n", db_path);
     remove_db_files(tmp);
-    if (!open_db(tmp.c_str(), true))
-	return false;
-    if (!create_schema() || !save_all("CONVERTING")) {
-	close_db();
+    bool ok = c.open(tmp.c_str(), true) && create_schema(c);
+    if (ok) {
+	Batch *b = build_batch(true, false);
+
+	b->reason = "CONVERTING";
+	ok = run_sync(b, c);
+    } else
+	errlog("SQLITE: %s\n", c.error.c_str());
+    c.close();
+    if (!ok) {
 	remove_db_files(tmp);
 	return false;
     }
-    close_db();
 
     remove((std::string(db_path) + "-wal").c_str());
     remove((std::string(db_path) + "-shm").c_str());
@@ -632,7 +755,9 @@ SqliteDatabase::create_new_db(void)
 	log_perror("Renaming new SQLite database");
 	return false;
     }
-    return open_db(db_path, false);
+    oklog("CONVERTING on %s finished (%d objects)\n", db_path,
+	  last_used_objid() + 1);
+    return true;
 }
 
 static bool
@@ -754,6 +879,7 @@ SqliteDatabase::free_anonymous_object(AnonObject *obj)
 	anon_numbers.erase(it);
     }
     dirty.erase(obj);
+    forget_in_flight(obj);
     if (anon_queued.erase(obj)) {
 	for (size_t i = 0; i < anon_queue.size(); i++)
 	    if (anon_queue[i] == obj)
@@ -814,7 +940,9 @@ SqliteDatabase::initialize(int *pargc, char ***pargv)
 	if (commit_interval < 0)
 	    commit_interval = 0;
     }
-    audit_mode = getenv("MOO_SQLITE_AUDIT") != nullptr;
+    const char *audit = getenv("MOO_SQLITE_AUDIT");
+    if (audit)
+	audit_mode = !strcmp(audit, "final") ? AUDIT_FINAL : AUDIT_EVERY;
 
     struct stat st;
     if (!flat_mode && stat(db_path, &st) == 0 && !S_ISREG(st.st_mode)) {
@@ -842,15 +970,16 @@ SqliteDatabase::load(void)
 	str_intern_open(0);
 	oklog("LOADING: %s\n", input_db_name);
 	oklog("LOADING: (SQLite format)\n");
-	ok = open_db(input_db_name, false) && load_db();
+	ok = conn.open(input_db_name, false);
+	if (!ok)
+	    errlog("SQLITE: %s\n", conn.error.c_str());
+	ok = ok && load_db();
 	str_intern_close();
+	conn.close();
 	if (!ok) {
-	    close_db();
 	    errlog("DB_LOAD: Cannot load database!\n");
 	    return 0;
 	}
-	if (!in_place)
-	    close_db();
 	oklog("LOADING: %s done, will dump new database on %s\n",
 	      input_db_name, dump_db_name);
     }
@@ -859,18 +988,22 @@ SqliteDatabase::load(void)
 	return 1;
     if (!in_place && !create_new_db())
 	return 0;
+    if (!start_writer())
+	return 0;
 
     oklog("SQLITE: committing changes to %s every %g s%s\n", db_path,
-	  commit_interval, audit_mode ? " (audit mode)" : "");
+	  commit_interval,
+	  audit_mode == AUDIT_EVERY ? " (auditing every commit)"
+	  : audit_mode == AUDIT_FINAL ? " (auditing at shutdown)" : "");
     tracking = true;
     last_commit = now_seconds();
     return 1;
 }
 
 bool
-SqliteDatabase::checkpoints_fork(void)
+SqliteDatabase::checkpoints_async(void)
 {
-    return flat_mode ? FlatFileDatabase::checkpoints_fork() : false;
+    return flat_mode ? FlatFileDatabase::checkpoints_async() : true;
 }
 
 int
@@ -882,17 +1015,22 @@ SqliteDatabase::flush(enum db_flush_type type)
     switch (type) {
     case FLUSH_IF_FULL:
     case FLUSH_ONE_SECOND:
-	if (now_seconds() - last_commit < commit_interval)
+	if (Batch *done = reap(false))
+	    finish_batch(done);
+	if (in_flight
+	    || (!checkpoint_wanted
+		&& now_seconds() - last_commit < commit_interval))
 	    return 1;
-	return commit("COMMIT");
+	commit("COMMIT", false, false);
+	return 1;
     case FLUSH_ALL_NOW:
-	if (!commit("CHECKPOINTING"))
-	    return 0;
-	exec("PRAGMA wal_checkpoint(TRUNCATE)");
+	/* Completion is reported through server_checkpoint_finished(). */
+	commit("CHECKPOINTING", false, true);
 	return 1;
     case FLUSH_PANIC:
 	/* Don't put possibly inconsistent state into the database;
-	 * write a text dump next to it instead.
+	 * write a text dump next to it instead.  A batch in flight
+	 * simply never commits.
 	 */
 	return dump_database(DUMP_PANIC);
     }
@@ -921,12 +1059,16 @@ SqliteDatabase::shutdown(void)
     }
 
     oklog("DUMPING on %s ...\n", db_path);
-    if (commit("DUMPING"))
+    if (commit("DUMPING", true, false) && !in_flight)
 	oklog("DUMPING on %s finished\n", db_path);
-    if (audit_mode)
+    stop_writer();
+    if (audit_mode == AUDIT_FINAL && !audit()) {
+	errlog("SQLITE: AUDIT FAILED at shutdown\n");
+	audit_failed = true;
+    }
+    if (audit_mode != AUDIT_NONE)
 	oklog("SQLITE: audit %s\n", audit_failed ? "FAILED" : "passed");
     tracking = false;
-    close_db();
 
     free_str(input_db_name);
     free_str(dump_db_name);

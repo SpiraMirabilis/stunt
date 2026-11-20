@@ -25,13 +25,26 @@
  * Anonymous objects get a persistent number the first time a value written
  * to the database refers to them, and are stored like other objects.
  *
- * Changes are written incrementally: the change hooks of FlatFileDatabase
- * record which parts of which objects changed, and flush() commits them,
- * together with the runtime state, in one transaction at most once per
- * commit interval (MOO_SQLITE_COMMIT_INTERVAL seconds, default 1).  flush()
- * is called between tasks, so each commit is a consistent snapshot.
- * With MOO_SQLITE_AUDIT set, every commit is checked against a full
- * rewrite of the database (for testing).
+ * Changes are written incrementally.  The change hooks of FlatFileDatabase
+ * record which parts of which objects changed.  At most once per commit
+ * interval (MOO_SQLITE_COMMIT_INTERVAL seconds, default 1), flush(), which
+ * runs between tasks, takes a snapshot of the changed rows and the runtime
+ * state as a Batch: scalars are copied, and strings and values are held by
+ * reference, which (since values are copy-on-write) keeps them unchanged.
+ * A writer thread then encodes the batch and commits it in one transaction
+ * while the server carries on.  One batch is in flight at a time; changes
+ * made meanwhile go into the next one.  So each commit is a consistent
+ * snapshot, and the main thread's cost is proportional to the number of
+ * changed rows, not their size.
+ *
+ * The writer thread only reads batches and talks to SQLite.  Everything
+ * else (reference counts, anonymous objects, logging, mymalloc()) stays on
+ * the main thread, which also releases a batch once it is done.
+ *
+ * With MOO_SQLITE_AUDIT=1, every batch is waited for and the database then
+ * compared with a full rewrite of the in-memory database; with
+ * MOO_SQLITE_AUDIT=final, commits stay concurrent and the comparison is
+ * made once, at shutdown (for testing).
  *
  * This header is private to the sqlite_db*.cc files.
  *****************************************************************************/
@@ -39,8 +52,11 @@
 #ifndef SqliteDatabase_h
 #define SqliteDatabase_h 1
 
+#include <condition_variable>
+#include <mutex>
 #include <set>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -48,6 +64,149 @@
 #include <sqlite3.h>
 
 #include "flatfile_db.h"
+
+/* An SQLite connection with a cache of prepared statements.  A connection
+ * is used by one thread at a time.  Errors are recorded in `error' rather
+ * than logged, since the writer thread must not log.
+ */
+class SqlConn
+{
+public:
+    ~SqlConn() { close(); }
+
+    bool open(const char *path, bool create);
+    void close(void);
+    bool is_open(void) const { return h != nullptr; }
+    bool exec(const char *sql);
+    void fail(const char *what);
+
+    sqlite3 *h = nullptr;
+    std::unordered_map<const char *, sqlite3_stmt *> stmts;
+    std::unordered_set<sqlite3_stmt *> busy;
+    size_t bytes = 0;			/* bound so far (statistics) */
+    std::string error;			/* the first error since cleared */
+};
+
+/* A prepared statement, reset when it goes out of scope.  Statements are
+ * cached by the address of their SQL text, which must therefore be a
+ * string literal.
+ */
+class Stmt
+{
+public:
+    Stmt(SqlConn& c, const char *sql);
+    ~Stmt();
+
+    void bind_int(int i, sqlite3_int64 v) { sqlite3_bind_int64(st, i, v); }
+    void bind_double(int i, double v) { sqlite3_bind_double(st, i, v); }
+    void bind_null(int i) { sqlite3_bind_null(st, i); }
+    void bind_text(int i, const char *t) {
+	sqlite3_bind_text(st, i, t, -1, SQLITE_TRANSIENT);
+    }
+    void bind_text(int i, const std::string& t) {
+	c.bytes += t.size();
+	sqlite3_bind_text64(st, i, t.data(), t.size(), SQLITE_TRANSIENT,
+			    SQLITE_UTF8);
+    }
+    void bind_blob(int i, const void *p, size_t n) {
+	c.bytes += n;
+	sqlite3_bind_blob64(st, i, p, n, SQLITE_TRANSIENT);
+    }
+
+    int step(void) { return st ? sqlite3_step(st) : SQLITE_ERROR; }
+    bool done(void);		/* steps a statement that returns no rows,
+				 * then resets it for reuse */
+
+    sqlite3_int64 col_int(int i) { return sqlite3_column_int64(st, i); }
+    double col_double(int i) { return sqlite3_column_double(st, i); }
+    bool col_null(int i) { return sqlite3_column_type(st, i) == SQLITE_NULL; }
+    std::string col_blob(int i) {
+	const void *p = sqlite3_column_blob(st, i);
+	int n = sqlite3_column_bytes(st, i);
+	return p ? std::string((const char *) p, n) : std::string();
+    }
+
+private:
+    SqlConn& c;
+    sqlite3_stmt *st;
+    bool owned;			/* prepared just for this use */
+};
+
+/* A snapshot of changes to be written in one transaction.  Built and
+ * released on the main thread; between those, only read (by the writer).
+ * Strings and Vars are references owned by the batch.
+ */
+struct Batch {
+    struct ObjRow {
+	sqlite3_int64 id;
+	const char *name;
+	int flags;
+	Objid owner, location;
+	Var contents, parents, children;
+    };
+    struct VerbRow {
+	sqlite3_int64 object;
+	int idx;
+	const char *names;
+	Objid owner;
+	int flags, dobj, prep, iobj;
+	bool has_code;
+	std::string code;
+    };
+    struct PropdefRow {
+	sqlite3_int64 object;
+	int idx;
+	const char *name;
+    };
+    struct PropvalRow {
+	sqlite3_int64 object, definer;
+	const char *name;
+	Objid owner;
+	int perms;
+	Var value;
+    };
+    struct Delete {
+	sqlite3_int64 rowid;
+	unsigned parts;			/* CH_* */
+    };
+
+    /* What to write, in this order. */
+    bool full = false;			/* first delete everything */
+    std::vector<sqlite3_int64> gone_anons; /* numbers of anonymous objects
+					 * that became invalid */
+    bool write_runtime = false;
+    std::string runtime[3];
+    std::vector<Delete> deletes;
+    std::vector<ObjRow> objs;
+    std::vector<VerbRow> verbs;
+    std::vector<PropdefRow> propdefs;
+    std::vector<PropvalRow> propvals;
+    bool write_meta = false;
+    std::vector<std::pair<std::string, std::string> > meta_text;
+    std::vector<std::pair<std::string, sqlite3_int64> > meta_int;
+    bool checkpoint = false;		/* also checkpoint the WAL */
+
+    /* How the writer encodes references to anonymous objects. */
+    std::unordered_map<Object *, Objid> anon_refs;
+
+    /* Results, set by whoever runs the batch. */
+    bool ok = false;
+    std::string error;
+    double write_seconds = 0, encode_seconds = 0;
+    size_t bytes = 0;
+
+    /* Main-thread bookkeeping for when the batch completes. */
+    double snapshot_seconds = 0;
+    const char *reason = "";
+    size_t nchanged = 0;
+    bool everything = false;		/* was everything_changed */
+    std::unordered_map<Object *, unsigned> work_parts;
+    std::unordered_map<Object *, std::set<int> > work_slots, work_verbs;
+    std::set<sqlite3_int64> deleted;
+    std::vector<Object *> gone;
+    std::vector<Object *> numbered;	/* anonymous objects first numbered */
+    std::string meta_fp;
+};
 
 class SqliteDatabase : public FlatFileDatabase
 {
@@ -59,7 +218,7 @@ public:
     int initialize(int *pargc, char ***pargv) override;
     int load(void) override;
     int flush(enum db_flush_type type) override;
-    bool checkpoints_fork(void) override;
+    bool checkpoints_async(void) override;
     int32 disk_size(void) override;
     void shutdown(void) override;
     int set_dump_format(const char *format) override;
@@ -79,100 +238,56 @@ protected:
     void note_all_changed(void) override;
 
 private:
-    /* A prepared statement, reset when it goes out of scope.  Statements
-     * are cached by the address of their SQL text, which must therefore
-     * be a string literal.
-     */
-    class Stmt
-    {
-    public:
-	Stmt(SqliteDatabase *d, const char *sql);
-	~Stmt();
-
-	void bind_int(int i, sqlite3_int64 v) { sqlite3_bind_int64(st, i, v); }
-	void bind_double(int i, double v) { sqlite3_bind_double(st, i, v); }
-	void bind_null(int i) { sqlite3_bind_null(st, i); }
-	void bind_text(int i, const char *t) {
-	    sqlite3_bind_text(st, i, t, -1, SQLITE_TRANSIENT);
-	}
-	void bind_text(int i, const std::string& t) {
-	    db->bytes_written += t.size();
-	    sqlite3_bind_text64(st, i, t.data(), t.size(), SQLITE_TRANSIENT,
-				SQLITE_UTF8);
-	}
-	void bind_blob(int i, const void *p, size_t n) {
-	    db->bytes_written += n;
-	    sqlite3_bind_blob64(st, i, p, n, SQLITE_TRANSIENT);
-	}
-
-	int step(void) { return st ? sqlite3_step(st) : SQLITE_ERROR; }
-	bool done(void);	/* steps a statement that returns no rows,
-				 * then resets it for reuse */
-
-	sqlite3_int64 col_int(int i) { return sqlite3_column_int64(st, i); }
-	double col_double(int i) { return sqlite3_column_double(st, i); }
-	bool col_null(int i) {
-	    return sqlite3_column_type(st, i) == SQLITE_NULL;
-	}
-	std::string col_blob(int i) {
-	    const void *p = sqlite3_column_blob(st, i);
-	    int n = sqlite3_column_bytes(st, i);
-	    return p ? std::string((const char *) p, n) : std::string();
-	}
-
-    private:
-	SqliteDatabase *db;
-	sqlite3_stmt *st;
-	bool owned;		/* prepared just for this use */
-    };
-    friend class Stmt;
-
-    /* Opening and closing (sqlite_db.cc) */
-    bool open_db(const char *path, bool create);
-    void close_db(void);
-    bool exec(const char *sql);
+    /* Lifecycle, batches and the writer thread (sqlite_db.cc) */
     bool create_new_db(void);
-    bool save_all(const char *reason);
-    bool write_everything(void);
-    bool commit(const char *reason);
-    bool commit_changes(const std::string *rt);
+    Batch *build_batch(bool full, bool audit);
+    void snapshot_object(Batch& b, Object *o, sqlite3_int64 rowid,
+			 unsigned parts, const std::set<int> *slots,
+			 const std::set<int> *verbs);
+    Var snapshot_value(Batch& b, Var v);
+    void number_anons(Batch& b, Var v);
+    bool finish_batch(Batch *b);
+    void forget_in_flight(Object *o);
+    void release_batch(Batch *b);
+    void submit(Batch *b);
+    Batch *reap(bool wait);
+    bool commit(const char *reason, bool wait, bool checkpoint);
+    bool run_sync(Batch *b, SqlConn& c);
+    void writer_main(void);
+    bool start_writer(void);
+    void stop_writer(void);
     std::string meta_fingerprint(void);
     bool audit(void);
-    void forget_changes(void);
 
-    /* Schema and codec (sqlite_db_codec.cc) */
-    bool create_schema(void);
+    /* Schema, codec and loading (sqlite_db_codec.cc) */
+    static bool create_schema(SqlConn& c);
     bool check_schema(void);
-    void bind_value(Stmt& s, int type_col, Var v);
+    sqlite3_int64 meta_int(const char *key, sqlite3_int64 dflt);
     Var column_value(Stmt& s, int type_col);
-    bool write_meta(bool force);
-    bool write_runtime(const std::string& pending, const std::string& tasks,
-		       const std::string& conns);
-    bool write_object(Object *o, sqlite3_int64 rowid);
-    bool write_object_row(Object *o, sqlite3_int64 rowid);
-    bool write_verb(Object *o, sqlite3_int64 rowid, int index);
-    bool write_propdef(Object *o, sqlite3_int64 rowid, int index);
-    bool write_propval(Object *o, sqlite3_int64 rowid, unsigned slot,
-		       std::vector<std::pair<Object *, int> >& layout);
-    bool property_layout(Object *o, sqlite3_int64 rowid,
-			 std::vector<std::pair<Object *, int> >& layout);
-    bool delete_rows(sqlite3_int64 rowid, unsigned parts);
     bool read_object(Object *o, sqlite3_int64 rowid,
 		     std::vector<PendingPropval>& pending);
     bool load_db(void);
+    static void bind_value(Stmt& s, int type_col, Var v, Batch& b);
+    static bool run_batch(SqlConn& c, Batch& b);
     sqlite3_int64 rowid_of(Object *o);
     bool anon_still_valid(Object *o);
-    sqlite3_int64 meta_int(const char *key, sqlite3_int64 dflt);
-
-    void db_error(const char *what);
 
     /* Files and mode. */
     char *db_path = nullptr;		/* the SQLite database we write */
     bool input_is_sqlite = false;
     bool flat_mode = false;		/* writing text or JSONL instead */
-    sqlite3 *dbh = nullptr;
-    std::unordered_map<const char *, sqlite3_stmt *> stmts;
-    std::unordered_set<sqlite3_stmt *> busy;
+    SqlConn conn;			/* main thread: loading */
+
+    /* The writer thread and its connection. */
+    std::thread writer;
+    SqlConn wconn;
+    std::mutex mu;
+    std::condition_variable cv;
+    Batch *pending = nullptr;		/* handed to the writer */
+    Batch *completed = nullptr;		/* finished by the writer */
+    bool stopping = false;
+    Batch *in_flight = nullptr;		/* submitted and not yet reaped */
+    bool checkpoint_wanted = false;
 
     /* Anonymous objects. */
     std::unordered_map<Object *, sqlite3_int64> anon_numbers;
@@ -180,13 +295,14 @@ private:
     bool sqlite_io = false;		/* reading or writing the database,
 					 * as opposed to a text dump */
     bool full_pass = false;		/* writing every object */
+    bool audit_pass = false;		/* building the audit copy */
     std::unordered_set<Object *> anon_queued;
-    std::vector<Object *> anon_queue;	/* referenced, still to write */
+    std::vector<Object *> anon_queue;	/* referenced, still to snapshot */
 
     /* While loading: anonymous object number -> load slot. */
     std::unordered_map<sqlite3_int64, Objid> anon_slot;
 
-    /* Changes not yet committed. */
+    /* Changes not yet in a batch. */
     struct Dirty {
 	unsigned parts = 0;		/* CH_* */
 	std::set<int> slots;		/* property values */
@@ -202,12 +318,9 @@ private:
 
     double commit_interval = 1.0;	/* seconds */
     double last_commit = 0;
-    size_t bytes_written = 0;		/* in the current commit */
-    double encode_seconds = 0;		/* of lists and maps, ditto */
 
     /* Audit mode. */
-    bool audit_mode = false;
-    bool audit_pass = false;		/* writing the audit copy */
+    enum { AUDIT_NONE, AUDIT_EVERY, AUDIT_FINAL } audit_mode = AUDIT_NONE;
     bool audit_failed = false;
 };
 

@@ -230,13 +230,14 @@ public:
 				 * argument.  Returns true on success.
 				 */
 
-    virtual bool checkpoints_fork(void) { return false; }
-				/* True iff flush(FLUSH_ALL_NOW) forks a
-				 * child process to do the work, so that the
-				 * server learns whether the checkpoint
-				 * succeeded only when the child exits.
-				 * Otherwise the checkpoint is complete when
-				 * flush() returns.
+    virtual bool checkpoints_async(void) { return false; }
+				/* True iff flush(FLUSH_ALL_NOW) only starts a
+				 * checkpoint (in a forked child or another
+				 * thread), whose outcome is reported later
+				 * through server_checkpoint_finished() or
+				 * the child's exit status.  Otherwise the
+				 * checkpoint is complete when flush()
+				 * returns.
 				 */
 
     virtual int32 disk_size(void) = 0;

@@ -21,7 +21,7 @@ YACC = @YACC@
 
 MYSQLLIBS=-L/usr/lib/mysql -lmysqlclient
 MYSQLINC=-I/usr/include/mysql
-SQLITELIBS=-lsqlite3
+SQLITELIBS=-lsqlite3 -pthread
 
 CFLAGS = -g -O -Wall
 CXXFLAGS = -g -O -Wall -Wno-narrowing

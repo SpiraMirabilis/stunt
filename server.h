@@ -101,6 +101,13 @@ extern void server_resume_input(Objid connection);
 				 * tasks for the given connection.
 				 */
 
+extern void server_checkpoint_finished(bool successful);
+				/* Called by a database backend whose
+				 * checkpoints run asynchronously (see
+				 * Database::checkpoints_async()) when one
+				 * has finished.
+				 */
+
 extern void set_server_cmdline(const char *line);
 				/* If possible, the server's command line, as
 				 * shown in the output of the `ps' command, is
