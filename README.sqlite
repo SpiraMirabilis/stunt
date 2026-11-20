@@ -1,0 +1,109 @@
+The SQLite database backend
+===========================
+
+Besides the traditional text database, the server can keep its database
+in an SQLite file.  The whole database is still held in memory while the
+server runs, with exactly the same semantics; the difference is how it is
+saved.  Instead of writing a complete new text file at each checkpoint,
+the server writes just the changes into the SQLite file, about once a
+second, in a transaction.  A crash therefore loses at most about the last
+second of changes, and checkpoints no longer need to fork the server.
+
+Building
+--------
+
+The server links with libsqlite3 (on Debian/Ubuntu: libsqlite3-dev).
+
+Command line
+------------
+
+    moo [-J|-S|-T] ... input-db output-db [port]
+
+The format of the input database (text, JSONL or SQLite) is detected
+automatically.  The options choose the format of the output database:
+
+    -S    write SQLite
+    -T    write text
+    -J    write JSONL
+
+Without an option, an SQLite input is written as SQLite and anything else
+as text.  So:
+
+    moo -S Minimal.db minimal.sqlite 7777    convert text to SQLite and run
+    moo minimal.sqlite minimal.sqlite 7777   run on an SQLite database
+    moo -T minimal.sqlite minimal.db 7777    convert SQLite back to text
+
+When the input and output are the same SQLite file, the server works on it
+in place.  Otherwise a new output file is built from the input (into
+`output.#new#', renamed into place when complete), and the input is left
+alone.  The output must be a regular file.
+
+To convert without starting the server (or running #0:server_started),
+use emergency mode and quit:
+
+    echo quit | moo -e -S Minimal.db minimal.sqlite 0
+
+Saving
+------
+
+  * Changes are committed at most once per commit interval (default 1
+    second; set MOO_SQLITE_COMMIT_INTERVAL to another number of seconds,
+    or 0 to commit between every round of tasks).  Commits happen between
+    tasks, so each one is a consistent snapshot, including the queue of
+    forked and suspended tasks.
+  * A checkpoint (dump_database(), or the periodic checkpoint) commits
+    immediately; it does not fork.  checkpoint_started/checkpoint_finished
+    are called as usual.
+  * Shutdown commits and closes the database.
+  * A panic does not write possibly inconsistent state into the database;
+    it writes a text dump to `output-db.PANIC' instead, leaving the
+    database at its last commit.
+  * db_disk_size() returns the size of the SQLite file.
+  * A commit that takes 0.25 s or more, or writes 4 MB or more, is logged.
+    Commit cost is proportional to the size of the changed values: the
+    whole of a changed property value is rewritten, so appending to a very
+    large list is expensive.
+
+The database is in WAL mode, so while the server runs there are also
+`-wal' and `-shm' files next to it.  Copy the database only while the
+server is stopped (or use the sqlite3 `.backup' command).
+
+Schema
+------
+
+The file can be inspected with the sqlite3 command-line tool.
+
+    meta(key, value)        schema_version, codec, db_version,
+                            last_used_objid, users, next_anon
+    runtime(id = 1, pending_finalization, task_queue, connections)
+                            in the text format
+    objects(id, name, flags, owner, location, contents, parents, children)
+    propdefs(object, idx, name)
+    verbs(object, idx, names, owner, flags, dobj, prep, iobj, code)
+    propvals(object, definer, name, owner, perms, type, value)
+
+`objects.id' is the object number; anonymous objects are stored with
+negative ids (-1, -2, ...), numbered when a stored value first refers to
+them, and rows for anonymous objects nothing refers to any more are
+removed.  Verbs are stored as source code and compiled when the database
+is loaded.
+
+A property value's `type' is its type code in the text format, and its
+`value' is
+
+    int, obj, err     INTEGER
+    float             REAL
+    str               BLOB (the exact bytes)
+    clear             NULL
+    anonymous object  INTEGER: its number n (its row has id -n), or -1
+                      if it is invalid
+    list, map         TEXT: JSON, as in the JSONL format
+
+`contents', `parents' and `children' use the same JSON.
+
+Testing switches
+----------------
+
+MOO_SQLITE_AUDIT=1 makes every commit compare the database with a complete
+rewrite of the in-memory database (into a scratch in-memory database) and
+log any difference; it is slow and meant for testing.
