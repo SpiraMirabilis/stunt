@@ -6,8 +6,9 @@ in an SQLite file.  The whole database is still held in memory while the
 server runs, with exactly the same semantics; the difference is how it is
 saved.  Instead of writing a complete new text file at each checkpoint,
 the server writes just the changes into the SQLite file, about once a
-second, in a transaction.  A crash therefore loses at most about the last
-second of changes, and checkpoints no longer need to fork the server.
+second, in a transaction, from a background thread.  A crash therefore
+loses only the last second or so of changes, and checkpoints no longer
+need to fork the server.
 
 Building
 --------
@@ -48,21 +49,28 @@ Saving
 
   * Changes are committed at most once per commit interval (default 1
     second; set MOO_SQLITE_COMMIT_INTERVAL to another number of seconds,
-    or 0 to commit between every round of tasks).  Commits happen between
-    tasks, so each one is a consistent snapshot, including the queue of
-    forked and suspended tasks.
-  * A checkpoint (dump_database(), or the periodic checkpoint) commits
-    immediately; it does not fork.  checkpoint_started/checkpoint_finished
-    are called as usual.
-  * Shutdown commits and closes the database.
+    or 0 to commit as often as possible).  Between tasks, the server takes
+    a snapshot of what changed (including the queue of forked and
+    suspended tasks), so each commit is a consistent state of the
+    database.  A background thread then writes the snapshot while the
+    server carries on.  Only one commit is written at a time; changes made
+    meanwhile go into the next one.
+  * The server itself only spends time proportional to the number of
+    changed objects and properties.  Writing takes time proportional to
+    the size of the changed values, since the whole of a changed property
+    value is rewritten: appending to a very large list is cheap for the
+    server, but each commit still writes the whole list.
+  * A checkpoint (dump_database(), or the periodic checkpoint) starts a
+    commit right away (or as soon as the one being written is done); it
+    does not fork.  As with the text database, #0:checkpoint_started is
+    called when it starts and #0:checkpoint_finished when it is done.
+  * Shutdown waits for the last commit and closes the database.
   * A panic does not write possibly inconsistent state into the database;
     it writes a text dump to `output-db.PANIC' instead, leaving the
     database at its last commit.
   * db_disk_size() returns the size of the SQLite file.
-  * A commit that takes 0.25 s or more, or writes 4 MB or more, is logged.
-    Commit cost is proportional to the size of the changed values: the
-    whole of a changed property value is rewritten, so appending to a very
-    large list is expensive.
+  * A commit that writes for 0.25 s or more, takes the server 0.05 s or
+    more, or writes 4 MB or more, is logged with those times.
 
 The database is in WAL mode, so while the server runs there are also
 `-wal' and `-shm' files next to it.  Copy the database only while the
@@ -84,9 +92,14 @@ The file can be inspected with the sqlite3 command-line tool.
 
 `objects.id' is the object number; anonymous objects are stored with
 negative ids (-1, -2, ...), numbered when a stored value first refers to
-them, and rows for anonymous objects nothing refers to any more are
-removed.  Verbs are stored as source code and compiled when the database
-is loaded.
+them.  Rows for anonymous objects that have become invalid (or that
+nothing refers to any more) are removed, but references to them keep
+their numbers; a number without a row loads as an invalid object.  Verbs
+are stored as source code and compiled when the database is loaded.
+
+Names and strings are BLOBs, so compare them with CAST, as in
+
+    SELECT * FROM propvals WHERE object = 0 AND CAST(name AS TEXT) = 'foo';
 
 A property value's `type' is its type code in the text format, and its
 `value' is
@@ -96,14 +109,22 @@ A property value's `type' is its type code in the text format, and its
     str               BLOB (the exact bytes)
     clear             NULL
     anonymous object  INTEGER: its number n (its row has id -n), or -1
-                      if it is invalid
-    list, map         TEXT: JSON, as in the JSONL format
+                      if it was invalid when first stored
+    list, map         BLOB: a compact binary encoding (see bin_get() in
+                      sqlite_db_codec.cc), whose first byte is 0x01
 
-`contents', `parents' and `children' use the same JSON.
+Databases written by earlier versions store lists and maps as TEXT in the
+JSON of the JSONL format; both are read, so such a database can be used
+as it is.  `contents', `parents' and `children' are JSON.  To look at
+values, convert the database to JSONL:
+
+    echo quit | moo -e -J db.sqlite db.jsonl 0
 
 Testing switches
 ----------------
 
-MOO_SQLITE_AUDIT=1 makes every commit compare the database with a complete
-rewrite of the in-memory database (into a scratch in-memory database) and
-log any difference; it is slow and meant for testing.
+MOO_SQLITE_AUDIT=1 makes the server wait for every commit and then compare
+the database with a complete rewrite of the in-memory database (into a
+scratch in-memory database), logging any difference.  MOO_SQLITE_AUDIT=final
+lets commits run in the background as usual and makes that comparison once,
+at shutdown.  Both are slow and meant for testing.
