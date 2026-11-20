@@ -1838,7 +1838,7 @@ write_forked_task(DbWriter& w, forked_task ft)
 {
     unsigned lineno = find_line_number(ft.program, ft.f_index, 0);
 
-    w.printf("0 %d %d %d\n", lineno, ft.start_time, ft.id);
+    w.printf("0 %d %d %d\n", lineno, (int) ft.start_time, ft.id);
     write_activ_as_pi(w, ft.a);
     write_rt_env(w, ft.program->var_names, ft.rt_env, ft.program->num_var_names);
     w.write_forked_program(ft.program, ft.f_index);
@@ -1847,7 +1847,7 @@ write_forked_task(DbWriter& w, forked_task ft)
 static void
 write_suspended_task(DbWriter& w, suspended_task st)
 {
-    w.printf("%d %d ", st.start_time, st.the_vm->task_id);
+    w.printf("%d %d ", (int) st.start_time, st.the_vm->task_id);
     w.write_var(st.value);
     write_vm(w, st.the_vm);
 }

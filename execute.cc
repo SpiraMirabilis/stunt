@@ -3416,7 +3416,7 @@ write_activ(DbWriter& w, activation a)
     write_rt_env(w, a.prog->var_names, a.rt_env, a.prog->num_var_names);
 
     w.printf("%d rt_stack slots in use\n",
-		a.top_rt_stack - a.base_rt_stack);
+		(int) (a.top_rt_stack - a.base_rt_stack));
 
     for (v = a.base_rt_stack; v != a.top_rt_stack; v++)
 	w.write_var(*v);
