@@ -22,7 +22,7 @@
 
 #include "config.h"
 #include "db.h"
-#include "db_io.h"
+#include "dbio.h"
 #include "decompile.h"
 #include "eval_env.h"
 #include "eval_vm.h"
@@ -221,6 +221,7 @@ static ext_queue *external_queues = 0;
  * Forward declarations for functions that operate on external queues.
  */
 struct qcl_data {
+    DbWriter *writer;		/* used only by writing_closure() */
     Objid progr;
     int show_all;
     int i;
@@ -1833,33 +1834,33 @@ register_task_queue(task_enumerator enumerator)
 }
 
 static void
-write_forked_task(forked_task ft)
+write_forked_task(DbWriter& w, forked_task ft)
 {
     unsigned lineno = find_line_number(ft.program, ft.f_index, 0);
 
-    dbio_printf("0 %d %d %d\n", lineno, ft.start_time, ft.id);
-    write_activ_as_pi(ft.a);
-    write_rt_env(ft.program->var_names, ft.rt_env, ft.program->num_var_names);
-    dbio_write_forked_program(ft.program, ft.f_index);
+    w.printf("0 %d %d %d\n", lineno, ft.start_time, ft.id);
+    write_activ_as_pi(w, ft.a);
+    write_rt_env(w, ft.program->var_names, ft.rt_env, ft.program->num_var_names);
+    w.write_forked_program(ft.program, ft.f_index);
 }
 
 static void
-write_suspended_task(suspended_task st)
+write_suspended_task(DbWriter& w, suspended_task st)
 {
-    dbio_printf("%d %d ", st.start_time, st.the_vm->task_id);
-    dbio_write_var(st.value);
-    write_vm(st.the_vm);
+    w.printf("%d %d ", st.start_time, st.the_vm->task_id);
+    w.write_var(st.value);
+    write_vm(w, st.the_vm);
 }
 
 void
-write_task_queue(void)
+write_task_queue(DbWriter& w)
 {
     int forked_count = 0;
     int suspended_count = 0;
     task *t;
     tqueue *tq;
 
-    dbio_printf("0 clocks\n");	/* for compatibility's sake */
+    w.printf("0 clocks\n");	/* for compatibility's sake */
 
     for (t = waiting_tasks; t; t = t->next)
 	if (t->kind == TASK_FORKED)
@@ -1874,27 +1875,27 @@ write_task_queue(void)
 	    else		/* t->kind == TASK_SUSPENDED */
 		suspended_count++;
 
-    dbio_printf("%d queued tasks\n", forked_count);
+    w.printf("%d queued tasks\n", forked_count);
 
     for (t = waiting_tasks; t; t = t->next)
 	if (t->kind == TASK_FORKED)
-	    write_forked_task(t->t.forked);
+	    write_forked_task(w, t->t.forked);
 
     for (tq = active_tqueues; tq; tq = tq->next)
 	for (t = tq->first_bg; t; t = t->next)
 	    if (t->kind == TASK_FORKED)
-		write_forked_task(t->t.forked);
+		write_forked_task(w, t->t.forked);
 
-    dbio_printf("%d suspended tasks\n", suspended_count);
+    w.printf("%d suspended tasks\n", suspended_count);
 
     for (t = waiting_tasks; t; t = t->next)
 	if (t->kind == TASK_SUSPENDED)
-	    write_suspended_task(t->t.suspended);
+	    write_suspended_task(w, t->t.suspended);
 
     for (tq = active_tqueues; tq; tq = tq->next)
 	for (t = tq->first_bg; t; t = t->next)
 	    if (t->kind == TASK_SUSPENDED)
-		write_suspended_task(t->t.suspended);
+		write_suspended_task(w, t->t.suspended);
 
     /* All tasks held in external queues are interrupted -- this
      * currently comprises tasks that are waiting on a fork/exec that
@@ -1918,8 +1919,9 @@ write_task_queue(void)
 	if (tq->reading)
 	    interrupted_count++;
 
-    dbio_printf("%d interrupted tasks\n", interrupted_count);
+    w.printf("%d interrupted tasks\n", interrupted_count);
 
+    qdata.writer = &w;
     qdata.progr = NOTHING;
     qdata.show_all = 1;
     qdata.i = 0;
@@ -1928,21 +1930,21 @@ write_task_queue(void)
 
     for (tq = idle_tqueues; tq; tq = tq->next) {
 	if (tq->reading) {
-	    dbio_printf("%d %s\n", tq->reading_vm->task_id, "interrupted reading task");
-	    write_vm(tq->reading_vm);
+	    w.printf("%d %s\n", tq->reading_vm->task_id, "interrupted reading task");
+	    write_vm(w, tq->reading_vm);
 	}
     }
 }
 
 int
-read_task_queue(void)
+read_task_queue(DbReader& r)
 {
     int count, dummy;
     int suspended_count, suspended_task_header;
     int interrupted_count, interrupted_task_header;
 
     /* Skip obsolete clock stuff */
-    if (dbio_scanf("%d clocks\n", &count) != 1) {
+    if (r.scanf("%d clocks\n", &count) != 1) {
 	errlog("READ_TASK_QUEUE: Bad clock count.\n");
 	return 0;
     }
@@ -1953,11 +1955,11 @@ read_task_queue(void)
 	 * that suppressed assignments are not counted in determining the
 	 * returned value of `scanf'...
 	 */
-	if (dbio_scanf("%d %d %d\n", &dummy, &dummy, &dummy) != 3) {
+	if (r.scanf("%d %d %d\n", &dummy, &dummy, &dummy) != 3) {
 	    errlog("READ_TASK_QUEUE: Bad clock; count = %d\n", count);
 	    return 0;
 	}
-    if (dbio_scanf("%d queued tasks\n", &count) != 1) {
+    if (r.scanf("%d queued tasks\n", &count) != 1) {
 	errlog("READ_TASK_QUEUE: Bad task count.\n");
 	return 0;
     }
@@ -1970,23 +1972,23 @@ read_task_queue(void)
 	const char **old_names;
 	activation a;
 
-	if (dbio_scanf("%d %d %d %d%c",
+	if (r.scanf("%d %d %d %d%c",
 		       &dummy, &first_lineno, &st, &id, &c) != 5
 	    || c != '\n') {
 	    errlog("READ_TASK_QUEUE: Bad numbers, count = %d.\n", count);
 	    return 0;
 	}
 	start_time = st;
-	if (!read_activ_as_pi(&a)) {
+	if (!read_activ_as_pi(r, &a)) {
 	    errlog("READ_TASK_QUEUE: Bad activation, count = %d.\n", count);
 	    return 0;
 	}
 	a.temp.type = TYPE_NONE;
-	if (!read_rt_env(&old_names, &old_rt_env, &old_size)) {
+	if (!read_rt_env(r, &old_names, &old_rt_env, &old_size)) {
 	    errlog("READ_TASK_QUEUE: Bad env, count = %d.\n", count);
 	    return 0;
 	}
-	if (!(program = dbio_read_program(dbio_input_version,
+	if (!(program = r.read_program(r.version(),
 					  0, (void *) "forked task"))) {
 	    errlog("READ_TASK_QUEUE: Bad program, count = %d.\n", count);
 	    return 0;
@@ -1997,7 +1999,7 @@ read_task_queue(void)
 	enqueue_forked(program, a, rt_env, MAIN_VECTOR, start_time, id);
     }
 
-    suspended_task_header = dbio_scanf("%d suspended tasks\n",
+    suspended_task_header = r.scanf("%d suspended tasks\n",
 				       &suspended_count);
     if (suspended_task_header == EOF)
 	return 1;		/* old version */
@@ -2011,14 +2013,14 @@ read_task_queue(void)
 	char c;
 
 	t->kind = TASK_SUSPENDED;
-	if (dbio_scanf("%d %d%c", &start_time, &task_id, &c) != 3) {
+	if (r.scanf("%d %d%c", &start_time, &task_id, &c) != 3) {
 	    errlog("READ_TASK_QUEUE: Bad suspended task header, count = %d\n",
 		   suspended_count);
 	    return 0;
 	}
 	t->t.suspended.start_time = start_time;
 	if (c == ' ')
-	    t->t.suspended.value = dbio_read_var();
+	    t->t.suspended.value = r.read_var();
 	else if (c == '\n')
 	    t->t.suspended.value = zero;
 	else {
@@ -2027,7 +2029,7 @@ read_task_queue(void)
 	    return 0;
 	}
 
-	if (!(t->t.suspended.the_vm = read_vm(task_id))) {
+	if (!(t->t.suspended.the_vm = read_vm(r, task_id))) {
 	    errlog("READ_TASK_QUEUE: Bad suspended task vm, count = %d\n",
 		   suspended_count);
 	    return 0;
@@ -2035,10 +2037,10 @@ read_task_queue(void)
 	enqueue_waiting(t);
     }
 
-    if (dbio_input_version < DBV_Interrupt)
+    if (r.version() < DBV_Interrupt)
 	return 1;
 
-    interrupted_task_header = dbio_scanf("%d interrupted tasks\n",
+    interrupted_task_header = r.scanf("%d interrupted tasks\n",
 					 &interrupted_count);
     if (interrupted_task_header == EOF)
 	return 1;		/* old version */
@@ -2051,18 +2053,18 @@ read_task_queue(void)
 	const char *status;
 	vm the_vm;
 
-	if (dbio_scanf("%d ", &task_id) != 1) {
+	if (r.scanf("%d ", &task_id) != 1) {
 	    errlog("READ_TASK_QUEUE: Bad interrupted task header, count = %d\n",
 		   interrupted_count);
 	    return 0;
 	}
-	if ((status = dbio_read_string()) == NULL) {
+	if ((status = r.read_string()) == NULL) {
 	    errlog("READ_TASK_QUEUE: Bad interrupted task status, count = %d\n",
 		   interrupted_count);
 	    return 0;
 	}
 
-	if (!(the_vm = read_vm(task_id))) {
+	if (!(the_vm = read_vm(r, task_id))) {
 	    errlog("READ_TASK_QUEUE: Bad interrupted task vm, count = %d\n",
 		   interrupted_count);
 	    return 0;
@@ -2364,8 +2366,8 @@ writing_closure(vm the_vm, const char *status, void *data)
     struct qcl_data *qdata = (struct qcl_data *)data;
 
     if (qdata->show_all || qdata->progr == progr_of_cur_verb(the_vm)) {
-	dbio_printf("%d %s\n", the_vm->task_id, status);
-	write_vm(the_vm);
+	qdata->writer->printf("%d %s\n", the_vm->task_id, status);
+	write_vm(*qdata->writer, the_vm);
     }
 
     return TEA_CONTINUE;

@@ -152,8 +152,11 @@ extern void queue_anonymous_object(Var v);
 				 * player tasks.
 				 */
 
-extern void write_values_pending_finalization(void);
-extern int read_values_pending_finalization(void);
+class DbReader;
+class DbWriter;
+
+extern void write_values_pending_finalization(DbWriter&);
+extern int read_values_pending_finalization(DbReader&);
 
 #include "db.h"
 
@@ -257,8 +260,8 @@ extern int is_player_connected(Objid player);
 extern void notify(Objid player, const char *message);
 extern void boot_player(Objid player);
 
-extern void write_active_connections(void);
-extern int read_active_connections(void);
+extern void write_active_connections(DbWriter&);
+extern int read_active_connections(DbReader&);
 
 
 

@@ -26,6 +26,7 @@
 #include "list.h"
 #include "match.h"
 #include "parse_cmd.h"
+#include "preps.h"
 #include "storage.h"
 #include "structures.h"
 #include "utils.h"
@@ -195,7 +196,7 @@ parse_command(const char *command, Objid user)
      * look for a preposition
      */
     if (argc > 1) {
-	pc.prep = db_find_prep(argc - 1, argv + 1, &pstart, &pend);
+	pc.prep = find_prep(argc - 1, argv + 1, &pstart, &pend);
 	if (pc.prep == PREP_NONE) {
 	    pstart = argc;
 	    pend = argc;

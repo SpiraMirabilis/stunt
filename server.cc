@@ -35,7 +35,8 @@
 
 #include "config.h"
 #include "db.h"
-#include "db_io.h"
+#include "dbio.h"
+#include "preps.h"
 #include "disassemble.h"
 #include "exec.h"
 #include "execute.h"
@@ -566,14 +567,14 @@ recycle_anonymous_objects(void)
  */
 
 void
-write_values_pending_finalization(void)
+write_values_pending_finalization(DbWriter& w)
 {
-    dbio_printf("%d values pending finalization\n", pending_count);
+    w.printf("%d values pending finalization\n", pending_count);
 
     struct pending_recycle *head = pending_head;
 
     while (head) {
-	dbio_write_var(head->v);
+	w.write_var(head->v);
 	head = head->next;
     }
 }
@@ -587,11 +588,11 @@ write_values_pending_finalization(void)
  */
 
 int
-read_values_pending_finalization(void)
+read_values_pending_finalization(DbReader& r)
 {
     int i, count;
 
-    if (dbio_scanf("%d values pending finalization\n", &count) != 1) {
+    if (r.scanf("%d values pending finalization\n", &count) != 1) {
 	errlog("READ_VALUES_PENDING_FINALIZATION: Bad count.\n");
 	return 0;
     }
@@ -600,7 +601,7 @@ read_values_pending_finalization(void)
     pending_list = new_list(count);
 
     for (i = 1; i <= count; i++) {
-	pending_list.v.list[i] = dbio_read_var();
+	pending_list.v.list[i] = r.read_var();
     }
 
     return 1;
@@ -1493,7 +1494,7 @@ boot_player(Objid player)
 }
 
 void
-write_active_connections(void)
+write_active_connections(DbWriter& w)
 {
     int count = 0;
     shandle *h;
@@ -1501,19 +1502,19 @@ write_active_connections(void)
     for (h = all_shandles; h; h = h->next)
 	count++;
 
-    dbio_printf("%d active connections with listeners\n", count);
+    w.printf("%d active connections with listeners\n", count);
 
     for (h = all_shandles; h; h = h->next)
-	dbio_printf("%d %d\n", h->player, h->listener);
+	w.printf("%d %d\n", h->player, h->listener);
 }
 
 int
-read_active_connections(void)
+read_active_connections(DbReader& r)
 {
     int count, i, have_listeners = 0;
     char c;
 
-    i = dbio_scanf("%d active connections%c", &count, &c);
+    i = r.scanf("%d active connections%c", &count, &c);
     if (i == EOF) {		/* older database format */
 	checkpointed_connections = new_list(0);
 	return 1;
@@ -1521,7 +1522,7 @@ read_active_connections(void)
 	errlog("READ_ACTIVE_CONNECTIONS: Bad active connections count.\n");
 	return 0;
     } else if (c == ' ') {
-	if (strcmp(dbio_read_string(), "with listeners") != 0) {
+	if (strcmp(r.read_string(), "with listeners") != 0) {
 	    errlog("READ_ACTIVE_CONNECTIONS: Bad listeners tag.\n");
 	    return 0;
 	} else
@@ -1536,12 +1537,12 @@ read_active_connections(void)
 	Var v;
 
 	if (have_listeners) {
-	    if (dbio_scanf("%d %d\n", &who, &listener) != 2) {
+	    if (r.scanf("%d %d\n", &who, &listener) != 2) {
 		errlog("READ_ACTIVE_CONNECTIONS: Bad conn/listener pair.\n");
 		return 0;
 	    }
 	} else {
-	    who = dbio_read_num();
+	    who = r.read_num();
 	    listener = SYSTEM_OBJECT;
 	}
 	checkpointed_connections.v.list[i] = v = new_list(2);
@@ -1629,6 +1630,8 @@ main(int argc, char **argv)
     applog(LOG_INFO1, "   _(__  ) / /_  / /_/ / _  / / // /_\n");
     applog(LOG_INFO1, "   /____/  \\__/  \\__,_/  /_/ /_/ \\__/\n");
     applog(LOG_INFO1, "\n");
+
+    build_prep_table();
 
     if ((emergency && (script_file || script_line))
 	|| !db_initialize(&argc, &argv)

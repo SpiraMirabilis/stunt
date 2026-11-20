@@ -20,7 +20,7 @@
 #include "collection.h"
 #include "config.h"
 #include "db.h"
-#include "db_io.h"
+#include "dbio.h"
 #include "decompile.h"
 #include "eval_env.h"
 #include "eval_vm.h"
@@ -2978,20 +2978,20 @@ bf_call_function(Var arglist, Byte next, void *vdata, Objid progr)
 }
 
 static void
-bf_call_function_write(void *data)
+bf_call_function_write(DbWriter& w, void *data)
 {
     struct cf_state *s = (struct cf_state *)data;
 
-    dbio_printf("bf_call_function data: fname = %s\n",
+    w.printf("bf_call_function data: fname = %s\n",
 		name_func_by_num(s->fnum));
-    write_bi_func_data(s->data, s->fnum);
+    write_bi_func_data(w, s->data, s->fnum);
 }
 
 static void *
-bf_call_function_read(void)
+bf_call_function_read(DbReader& r)
 {
     struct cf_state *s = (struct cf_state *)alloc_data(sizeof(struct cf_state));
-    const char *line = dbio_read_string();
+    const char *line = r.read_string();
     const char *hdr = "bf_call_function data: fname = ";
     int hlen = strlen(hdr);
 
@@ -2999,7 +2999,7 @@ bf_call_function_read(void)
 	line += hlen;
 	if ((s->fnum = number_func_by_name(line)) == FUNC_NOT_FOUND)
 	    errlog("CALL_FUNCTION: Unknown built-in function: %s\n", line);
-	else if (read_bi_func_data(s->fnum, &s->data, pc_for_bi_func_data()))
+	else if (read_bi_func_data(r, s->fnum, &s->data, pc_for_bi_func_data()))
 	    return s;
     }
     return 0;
@@ -3254,39 +3254,39 @@ register_execute(void)
 /**** storing to/loading from database ****/
 
 void
-write_activ_as_pi(activation a)
+write_activ_as_pi(DbWriter& w, activation a)
 {
     Var dummy;
 
     dummy.type = TYPE_INT;
     dummy.v.num = -111;
-    dbio_write_var(dummy);
+    w.write_var(dummy);
 
-    dbio_write_var(a._this);
-    dbio_write_var(a.vloc);
-    dbio_printf("%d %d %d %d %d %d %d %d %d\n",
+    w.write_var(a._this);
+    w.write_var(a.vloc);
+    w.printf("%d %d %d %d %d %d %d %d %d\n",
 	    a.recv, -7, -8, a.player, -9, a.progr, -10, -11, a.debug);
-    dbio_write_string("No");
-    dbio_write_string("More");
-    dbio_write_string("Parse");
-    dbio_write_string("Infos");
-    dbio_write_string(a.verb);
-    dbio_write_string(a.verbname);
+    w.write_string("No");
+    w.write_string("More");
+    w.write_string("Parse");
+    w.write_string("Infos");
+    w.write_string(a.verb);
+    w.write_string(a.verbname);
 }
 
 int
-read_activ_as_pi(activation * a)
+read_activ_as_pi(DbReader& r, activation * a)
 {
     int dummy, vloc_oid;
     char c;
 
-    free_var(dbio_read_var());
+    free_var(r.read_var());
 
     Var _this, vloc;
-    if (dbio_input_version >= DBV_This)
-	_this = dbio_read_var();
-    if (dbio_input_version >= DBV_Anon)
-	vloc = dbio_read_var();
+    if (r.version() >= DBV_This)
+	_this = r.read_var();
+    if (r.version() >= DBV_Anon)
+	vloc = r.read_var();
 
     /* I use a `dummy' variable here and elsewhere instead of the `*'
      * assignment-suppression syntax of `scanf' because it allows more
@@ -3294,13 +3294,13 @@ read_activ_as_pi(activation * a)
      * suppressed assignments are not counted in determining the returned value
      * of `scanf'...
      */
-    if (dbio_scanf("%d %d %d %d %d %d %d %d %d%c",
+    if (r.scanf("%d %d %d %d %d %d %d %d %d%c",
 		 &a->recv, &dummy, &dummy, &a->player, &dummy, &a->progr,
 		   &vloc_oid, &dummy, &a->debug, &c) != 10
 	|| c != '\n') {
-	if (dbio_input_version >= DBV_This)
+	if (r.version() >= DBV_This)
 	    free_var(_this);
-	if (dbio_input_version >= DBV_Anon)
+	if (r.version() >= DBV_Anon)
 	    free_var(vloc);
 	errlog("READ_A: Bad numbers.\n");
 	return 0;
@@ -3309,42 +3309,42 @@ read_activ_as_pi(activation * a)
     /* Earlier versions of the database use `recv' for `this' and
      * write `vloc' as an object number.
      */
-    if (dbio_input_version < DBV_This)
+    if (r.version() < DBV_This)
 	a->_this = Var::new_obj(a->recv);
     else
 	a->_this = _this;
-    if (dbio_input_version < DBV_Anon)
+    if (r.version() < DBV_Anon)
 	a->vloc = Var::new_obj(vloc_oid);
     else
 	a->vloc = vloc;
 
-    dbio_read_string();		/* was argstr */
-    dbio_read_string();		/* was dobjstr */
-    dbio_read_string();		/* was iobjstr */
-    dbio_read_string();		/* was prepstr */
-    a->verb = dbio_read_string_intern();
-    a->verbname = dbio_read_string_intern();
+    r.read_string();		/* was argstr */
+    r.read_string();		/* was dobjstr */
+    r.read_string();		/* was iobjstr */
+    r.read_string();		/* was prepstr */
+    a->verb = r.read_string_intern();
+    a->verbname = r.read_string_intern();
     return 1;
 }
 
 void
-write_rt_env(const char **var_names, Var * rt_env, unsigned size)
+write_rt_env(DbWriter& w, const char **var_names, Var * rt_env, unsigned size)
 {
     unsigned i;
 
-    dbio_printf("%d variables\n", size);
+    w.printf("%d variables\n", size);
     for (i = 0; i < size; i++) {
-	dbio_write_string(var_names[i]);
-	dbio_write_var(rt_env[i]);
+	w.write_string(var_names[i]);
+	w.write_var(rt_env[i]);
     }
 }
 
 int
-read_rt_env(const char ***old_names, Var ** rt_env, int *old_size)
+read_rt_env(DbReader& r, const char ***old_names, Var ** rt_env, int *old_size)
 {
     unsigned i;
 
-    if (dbio_scanf("%d variables\n", old_size) != 1) {
+    if (r.scanf("%d variables\n", old_size) != 1) {
 	errlog("READ_RT_ENV: Bad count.\n");
 	return 0;
     }
@@ -3353,8 +3353,8 @@ read_rt_env(const char ***old_names, Var ** rt_env, int *old_size)
     *rt_env = new_rt_env(*old_size);
 
     for (i = 0; i < *old_size; i++) {
-	(*old_names)[i] = dbio_read_string_intern();
-	(*rt_env)[i] = dbio_read_var();
+	(*old_names)[i] = r.read_string_intern();
+	(*rt_env)[i] = r.read_var();
     }
     return 1;
 }
@@ -3407,27 +3407,27 @@ free_reordered_rt_env_values(void)
 }
 
 void
-write_activ(activation a)
+write_activ(DbWriter& w, activation a)
 {
     register Var *v;
 
-    dbio_printf("language version %u\n", a.prog->version);
-    dbio_write_program(a.prog);
-    write_rt_env(a.prog->var_names, a.rt_env, a.prog->num_var_names);
+    w.printf("language version %u\n", a.prog->version);
+    w.write_program(a.prog);
+    write_rt_env(w, a.prog->var_names, a.rt_env, a.prog->num_var_names);
 
-    dbio_printf("%d rt_stack slots in use\n",
+    w.printf("%d rt_stack slots in use\n",
 		a.top_rt_stack - a.base_rt_stack);
 
     for (v = a.base_rt_stack; v != a.top_rt_stack; v++)
-	dbio_write_var(*v);
+	w.write_var(*v);
 
-    write_activ_as_pi(a);
-    dbio_write_var(a.temp);
+    write_activ_as_pi(w, a);
+    w.write_var(a.temp);
 
-    dbio_printf("%u %u %u\n", a.pc, a.bi_func_pc, a.error_pc);
+    w.printf("%u %u %u\n", a.pc, a.bi_func_pc, a.error_pc);
     if (a.bi_func_pc != 0) {
-	dbio_write_string(name_func_by_num(a.bi_func_id));
-	write_bi_func_data(a.bi_func_data, a.bi_func_id);
+	w.write_string(name_func_by_num(a.bi_func_id));
+	write_bi_func_data(w, a.bi_func_data, a.bi_func_id);
     }
 }
 
@@ -3447,7 +3447,7 @@ check_pc_validity(Program * prog, int which_vector, unsigned pc)
 }
 
 int
-read_activ(activation * a, int which_vector)
+read_activ(DbReader& r, activation * a, int which_vector)
 {
     DB_Version version;
     Var *old_rt_env;
@@ -3458,9 +3458,9 @@ read_activ(activation * a, int which_vector)
     int max_stack;
     char c;
 
-    if (dbio_input_version < DBV_Float)
-	version = dbio_input_version;
-    else if (dbio_scanf("language version %u\n", &version) != 1) {
+    if (r.version() < DBV_Float)
+	version = r.version();
+    else if (r.scanf("language version %u\n", &version) != 1) {
 	errlog("READ_ACTIV: Malformed language version\n");
 	return 0;
     } else if (!check_db_version(version)) {
@@ -3468,12 +3468,12 @@ read_activ(activation * a, int which_vector)
 	       version);
 	return 0;
     }
-    if (!(a->prog = dbio_read_program(version,
+    if (!(a->prog = r.read_program(version,
 				      0, (void *) "suspended task"))) {
 	errlog("READ_ACTIV: Malformed program\n");
 	return 0;
     }
-    if (!read_rt_env(&old_names, &old_rt_env, &old_size)) {
+    if (!read_rt_env(r, &old_names, &old_rt_env, &old_size)) {
 	errlog("READ_ACTIV: Malformed runtime environment\n");
 	return 0;
     }
@@ -3484,21 +3484,21 @@ read_activ(activation * a, int which_vector)
 		 : a->prog->fork_vectors[which_vector].max_stack);
     alloc_rt_stack(a, max_stack);
 
-    if (dbio_scanf("%d rt_stack slots in use\n", &stack_in_use) != 1) {
+    if (r.scanf("%d rt_stack slots in use\n", &stack_in_use) != 1) {
 	errlog("READ_ACTIV: Bad stack_in_use number\n");
 	return 0;
     }
     a->top_rt_stack = a->base_rt_stack;
     for (i = 0; i < stack_in_use; i++)
-	*(a->top_rt_stack++) = dbio_read_var();
+	*(a->top_rt_stack++) = r.read_var();
 
-    if (!read_activ_as_pi(a)) {
+    if (!read_activ_as_pi(r, a)) {
 	errlog("READ_ACTIV: Bad activ.\n", stack_in_use);
 	return 0;
     }
-    a->temp = dbio_read_var();
+    a->temp = r.read_var();
 
-    if (dbio_scanf("%u %u%c", &a->pc, &i, &c) != 3) {
+    if (r.scanf("%u %u%c", &a->pc, &i, &c) != 3) {
 	errlog("READ_ACTIV: bad pc, next. stack_in_use = %d\n", stack_in_use);
 	return 0;
     }
@@ -3506,7 +3506,7 @@ read_activ(activation * a, int which_vector)
 
     if (c == '\n')
 	a->error_pc = a->pc;
-    else if (dbio_scanf("%u\n", &a->error_pc) != 1) {
+    else if (r.scanf("%u\n", &a->error_pc) != 1) {
 	errlog("READ_ACTIV: no error pc.\n");
 	return 0;
     }
@@ -3515,13 +3515,13 @@ read_activ(activation * a, int which_vector)
 	return 0;
     }
     if (a->bi_func_pc != 0) {
-	func_name = dbio_read_string();
+	func_name = r.read_string();
 	if ((i = number_func_by_name(func_name)) == FUNC_NOT_FOUND) {
 	    errlog("READ_ACTIV: Unknown built-in function `%s'\n", func_name);
 	    return 0;
 	}
 	a->bi_func_id = i;
-	if (!read_bi_func_data(a->bi_func_id, &a->bi_func_data,
+	if (!read_bi_func_data(r, a->bi_func_id, &a->bi_func_data,
 			       &a->bi_func_pc)) {
 	    errlog("READ_ACTIV: Bad saved state for built-in function `%s'\n",
 		   func_name);

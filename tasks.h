@@ -100,8 +100,11 @@ extern Var current_local;
 extern int current_task_id;
 extern int last_input_task_id(Objid player);
 
-extern void write_task_queue(void);
-extern int read_task_queue(void);
+class DbReader;
+class DbWriter;
+
+extern void write_task_queue(DbWriter&);
+extern int read_task_queue(DbReader&);
 
 extern db_verb_handle find_verb_for_programming(Objid player,
 						const char *verbref,

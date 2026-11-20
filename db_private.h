@@ -19,8 +19,6 @@
  * Private interface for internal communication in the DB implementation
  *****************************************************************************/
 
-#include <stdexcept>
-
 #include "config.h"
 #include "program.h"
 #include "structures.h"
@@ -113,8 +111,11 @@ extern void db_priv_affected_callable_verb_lookup(void);
 
 /*********** Objects ***********/
 
-extern Var db_read_anonymous();
-extern void db_write_anonymous(Var);
+class DbReader;
+class DbWriter;
+
+extern Var db_read_anonymous(DbReader&);
+extern void db_write_anonymous(DbWriter&, Var);
 
 extern void dbpriv_assign_nonce(Object *);
 
@@ -196,34 +197,6 @@ extern void dbpriv_fix_properties_after_chparent(Var obj,
 				 */
 
 /*********** Verbs ***********/
-
-extern void dbpriv_build_prep_table(void);
-				/* Should be called once near the beginning of
-				 * the world, to initialize the
-				 * prepositional-phrase matching table.
-				 */
-
-/*********** DBIO ***********/
-
-class dbpriv_dbio_failed: public std::exception
-{
-public:
-
-    dbpriv_dbio_failed() throw() {}
-
-    virtual ~dbpriv_dbio_failed() throw() {}
-
-    virtual const char* what() const throw() {
-	return "dbio failed";
-    }
-};
-
-				/* Raised by DBIO in case of failure (e.g.,
-				 * running out of disk space for the dump).
-				 */
-
-extern void dbpriv_set_dbio_input(FILE *);
-extern void dbpriv_set_dbio_output(FILE *);
 
 /****/
 

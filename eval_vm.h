@@ -19,8 +19,11 @@
 #include "execute.h"
 #include "structures.h"
 
-extern vm read_vm(int task_id);
-extern void write_vm(vm);
+class DbReader;
+class DbWriter;
+
+extern vm read_vm(DbReader&, int task_id);
+extern void write_vm(DbWriter&, vm);
 
 extern vm new_vm(int task_id, Var local, int stack_size); /* Creates a new vm.
                                                            * Stores task id and

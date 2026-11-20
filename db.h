@@ -21,6 +21,7 @@
 #include <stdbool.h>
 
 #include "config.h"
+#include "preps.h"
 #include "program.h"
 #include "structures.h"
 
@@ -489,48 +490,6 @@ typedef enum {
 typedef enum {
     ASPEC_NONE, ASPEC_ANY, ASPEC_THIS
 } db_arg_spec;
-
-typedef enum {
-    PREP_ANY = -2,
-    PREP_NONE = -1,
-    Other_Preps = 0		/* Others are indices into DB-internal table */
-} db_prep_spec;
-
-extern db_prep_spec db_find_prep(int argc, char *argv[],
-				 int *first, int *last);
-				/* Look for a prepositional phrase in the
-				 * ARGC-element sequence ARGV, returning
-				 * PREP_NONE if none was found.  If FIRST and
-				 * LAST are both non-null, then the indices
-				 * of the first and last word in the phrase
-				 * are stored through them.  If either FIRST
-				 * or LAST is null, then the match will fail
-				 * unless the entire sequence is a phrase.
-				 */
-
-extern db_prep_spec db_match_prep(const char *);
-				/* Try to recognize the given string as a
-				 * prepositional phrase, returning the
-				 * appropriate db_prep_spec on success and
-				 * PREP_NONE on failure.  The string may be of
-				 * the form
-				 *      [#]<digit>+
-				 * (an optional hash mark followed by one or
-				 * more decimal digits).  If the number so
-				 * represented is a legitimate index for a
-				 * prepositional phrase in the DB-internal
-				 * table, the corresponding db_prep_spec is
-				 * returned, or PREP_NONE otherwise.
-				 */
-
-extern const char *db_unparse_prep(db_prep_spec);
-				/* Returns a string giving the human-readable
-				 * name(s) for the given preposition
-				 * specification.  The returned string may not
-				 * be dynamically allocated, so the caller
-				 * should str_dup() it if it is to be
-				 * persistent.
-				 */
 
 extern int  db_add_verb(Var obj, const char *vnames,
 			Objid owner, unsigned flags,

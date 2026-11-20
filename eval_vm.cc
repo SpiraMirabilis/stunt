@@ -16,7 +16,7 @@
  *****************************************************************************/
 
 #include "config.h"
-#include "db_io.h"
+#include "dbio.h"
 #include "decompile.h"
 #include "eval_vm.h"
 #include "execute.h"
@@ -83,22 +83,22 @@ suspended_lineno_of_vm(vm the_vm)
 /**** read/write data base ****/
 
 void
-write_vm(vm the_vm)
+write_vm(DbWriter& w, vm the_vm)
 {
     unsigned i;
 
-    dbio_write_var(the_vm->local);
+    w.write_var(the_vm->local);
 
-    dbio_printf("%u %d %u %u\n",
+    w.printf("%u %d %u %u\n",
 		the_vm->top_activ_stack, the_vm->root_activ_vector,
 		the_vm->func_id, the_vm->max_stack_size);
 
     for (i = 0; i <= the_vm->top_activ_stack; i++)
-	write_activ(the_vm->activ_stack[i]);
+	write_activ(w, the_vm->activ_stack[i]);
 }
 
 vm
-read_vm(int task_id)
+read_vm(DbReader& r, int task_id)
 {
     unsigned i, top, func_id, max;
     int vector;
@@ -106,14 +106,14 @@ read_vm(int task_id)
     vm the_vm;
 
     Var local;
-    if (dbio_input_version >= DBV_TaskLocal)
-	local = dbio_read_var();
+    if (r.version() >= DBV_TaskLocal)
+	local = r.read_var();
     else
 	local = new_map();
 
-    if (dbio_scanf("%u %d %u%c", &top, &vector, &func_id, &c) != 4
+    if (r.scanf("%u %d %u%c", &top, &vector, &func_id, &c) != 4
 	|| (c == ' '
-	    ? dbio_scanf("%u%c", &max, &c) != 2 || c != '\n'
+	    ? r.scanf("%u%c", &max, &c) != 2 || c != '\n'
 	    : (max = DEFAULT_MAX_STACK_DEPTH, c != '\n'))) {
 	free_var(local);
 	errlog("READ_VM: Bad vm header\n");
@@ -126,7 +126,7 @@ read_vm(int task_id)
     the_vm->func_id = func_id;
 
     for (i = 0; i <= top; i++)
-	if (!read_activ(&the_vm->activ_stack[i],
+	if (!read_activ(r, &the_vm->activ_stack[i],
 			i == 0 ? vector : MAIN_VECTOR)) {
 	    errlog("READ_VM: Bad activ number %d\n", i);
 	    return 0;

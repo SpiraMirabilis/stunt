@@ -23,7 +23,7 @@
 
 #include "config.h"
 #include "db.h"
-#include "db_io.h"
+#include "dbio.h"
 #include "garbage.h"
 #include "list.h"
 #include "log.h"

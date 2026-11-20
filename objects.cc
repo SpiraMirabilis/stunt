@@ -17,7 +17,7 @@
 
 #include "collection.h"
 #include "db.h"
-#include "db_io.h"
+#include "dbio.h"
 #include "execute.h"
 #include "functions.h"
 #include "list.h"
@@ -220,20 +220,20 @@ bf_move(Var arglist, Byte next, void *vdata, Objid progr)
 }
 
 static void
-bf_move_write(void *vdata)
+bf_move_write(DbWriter& w, void *vdata)
 {
     struct bf_move_data *data = (bf_move_data *)vdata;
 
-    dbio_printf("bf_move data: what = %d, where = %d\n",
+    w.printf("bf_move data: what = %d, where = %d\n",
 		data->what, data->where);
 }
 
 static void *
-bf_move_read()
+bf_move_read(DbReader& r)
 {
     struct bf_move_data *data = (bf_move_data *)alloc_data(sizeof(*data));
 
-    if (dbio_scanf("bf_move data: what = %d, where = %d\n",
+    if (r.scanf("bf_move data: what = %d, where = %d\n",
 		   &data->what, &data->where) == 2)
 	return data;
     else
@@ -435,17 +435,17 @@ bf_create(Var arglist, Byte next, void *vdata, Objid progr)
 }
 
 static void
-bf_create_write(void *vdata)
+bf_create_write(DbWriter& w, void *vdata)
 {
-    dbio_printf("bf_create data: oid = %d\n", *((Objid *) vdata));
+    w.printf("bf_create data: oid = %d\n", *((Objid *) vdata));
 }
 
 static void *
-bf_create_read(void)
+bf_create_read(DbReader& r)
 {
     Objid *data = (Objid *)alloc_data(sizeof(Objid));
 
-    if (dbio_scanf("bf_create data: oid = %d\n", data) == 1)
+    if (r.scanf("bf_create data: oid = %d\n", data) == 1)
 	return data;
     else
 	return 0;
@@ -809,15 +809,15 @@ bf_recycle(Var arglist, Byte func_pc, void *vdata, Objid progr)
 }
 
 static void
-bf_recycle_write(void *vdata)
+bf_recycle_write(DbWriter& w, void *vdata)
 {
     Objid *data = (Objid *)vdata;
 
-    dbio_printf("bf_recycle data: oid = %d, cont = 0\n", *data);
+    w.printf("bf_recycle data: oid = %d, cont = 0\n", *data);
 }
 
 static void *
-bf_recycle_read(void)
+bf_recycle_read(DbReader& r)
 {
     Objid *data = (Objid *)alloc_data(sizeof(*data));
     int dummy;
@@ -828,7 +828,7 @@ bf_recycle_read(void)
      * suppressed assignments are not counted in determining the returned value
      * of `scanf'...
      */
-    if (dbio_scanf("bf_recycle data: oid = %d, cont = %d\n",
+    if (r.scanf("bf_recycle data: oid = %d, cont = %d\n",
 		   data, &dummy) == 2)
 	return data;
     else

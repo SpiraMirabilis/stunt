@@ -23,7 +23,7 @@
 
 #include "config.h"
 #include "db.h"
-#include "db_io.h"
+#include "dbio.h"
 #include "db_private.h"
 #include "collection.h"
 #include "list.h"
@@ -275,12 +275,12 @@ db_destroy_object(Objid oid)
 }
 
 Var
-db_read_anonymous()
+db_read_anonymous(DbReader& reader)
 {
     Var r;
     int oid;
 
-    if ((oid = dbio_read_num()) == NOTHING) {
+    if ((oid = reader.read_num()) == NOTHING) {
 	r.type = TYPE_ANON;
 	r.v.anon = NULL;
     } else if (max_objects && (oid < max_objects && objects[oid])) {
@@ -307,7 +307,7 @@ db_read_anonymous()
 }
 
 void
-db_write_anonymous(Var v)
+db_write_anonymous(DbWriter& writer, Var v)
 {
     Objid oid;
     Object *o = (Object *)v.v.anon;
@@ -323,7 +323,7 @@ db_write_anonymous(Var v)
 	num_objects++;
     }
 
-    dbio_write_num(oid);
+    writer.write_num(oid);
 }
 
 Object *

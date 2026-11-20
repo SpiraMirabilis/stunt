@@ -68,9 +68,12 @@ package make_call_pack(Byte pc, void *data);
 package tail_call_pack(void);
 package make_suspend_pack(enum error (*)(vm, void *), void *);
 
+class DbReader;
+class DbWriter;
+
 typedef package(*bf_type) (Var, Byte, void *, Objid);
-typedef void (*bf_write_type) (void *vdata);
-typedef void *(*bf_read_type) (void);
+typedef void (*bf_write_type) (DbWriter&, void *vdata);
+typedef void *(*bf_read_type) (DbReader&);
 
 #define MAX_FUNC         256
 #define FUNC_NOT_FOUND   MAX_FUNC
@@ -90,8 +93,8 @@ extern unsigned register_function_with_read_write(const char *, int, int,
 extern package call_bi_func(unsigned, Var, Byte, Objid, void *);
 /* will free or use Var arglist */
 
-extern void write_bi_func_data(void *vdata, Byte f_id);
-extern int read_bi_func_data(Byte f_id, void **bi_func_state,
+extern void write_bi_func_data(DbWriter&, void *vdata, Byte f_id);
+extern int read_bi_func_data(DbReader&, Byte f_id, void **bi_func_state,
 			     Byte * bi_func_pc);
 extern Byte *pc_for_bi_func_data(void);
 

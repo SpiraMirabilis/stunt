@@ -19,7 +19,7 @@
 
 #include "bf_register.h"
 #include "config.h"
-#include "db_io.h"
+#include "dbio.h"
 #include "functions.h"
 #include "list.h"
 #include "log.h"
@@ -264,12 +264,12 @@ call_bi_func(unsigned n, Var arglist, Byte func_pc,
 }
 
 void
-write_bi_func_data(void *vdata, Byte f_id)
+write_bi_func_data(DbWriter& w, void *vdata, Byte f_id)
 {
     if (f_id >= top_bf_table)
 	errlog("WRITE_BI_FUNC_DATA: Unknown function number: %d\n", f_id);
     else if (bf_table[f_id].write)
-	(*(bf_table[f_id].write)) (vdata);
+	(*(bf_table[f_id].write)) (w, vdata);
 }
 
 static Byte *pc_for_bi_func_data_being_read;
@@ -281,7 +281,7 @@ pc_for_bi_func_data(void)
 }
 
 int
-read_bi_func_data(Byte f_id, void **bi_func_state, Byte * bi_func_pc)
+read_bi_func_data(DbReader& r, Byte f_id, void **bi_func_state, Byte * bi_func_pc)
 {
     pc_for_bi_func_data_being_read = bi_func_pc;
 
@@ -290,7 +290,7 @@ read_bi_func_data(Byte f_id, void **bi_func_state, Byte * bi_func_pc)
 	*bi_func_state = 0;
 	return 0;
     } else if (bf_table[f_id].read) {
-	*bi_func_state = (*(bf_table[f_id].read)) ();
+	*bi_func_state = (*(bf_table[f_id].read)) (r);
 	if (*bi_func_state == 0) {
 	    errlog("READ_BI_FUNC_DATA: Can't read data for %s()\n",
 		   bf_table[f_id].name);
@@ -301,7 +301,7 @@ read_bi_func_data(Byte f_id, void **bi_func_state, Byte * bi_func_pc)
 	/* The following code checks for the easily-detectable case of the
 	 * bug described in the Version 1.8.0p4 entry in ChangeLog.txt.
 	 */
-	if (*bi_func_pc == 2 && dbio_input_version == DBV_Float
+	if (*bi_func_pc == 2 && r.version() == DBV_Float
 	    && strcmp(bf_table[f_id].name, "eval") != 0) {
 	    oklog("LOADING: Warning: patching bogus return to `%s()'\n",
 		  bf_table[f_id].name);

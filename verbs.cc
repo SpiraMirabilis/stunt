@@ -25,6 +25,7 @@
 #include "log.h"
 #include "match.h"
 #include "parse_cmd.h"
+#include "preps.h"
 #include "parser.h"
 #include "server.h"
 #include "storage.h"
@@ -149,7 +150,7 @@ match_prep_spec(const char *s, db_prep_spec * spec)
 	*spec = PREP_ANY;
 	return 1;
     } else
-	return (*spec = db_match_prep(s)) != PREP_NONE;
+	return (*spec = match_prep(s)) != PREP_NONE;
 }
 
 static enum error
@@ -410,7 +411,7 @@ bf_verb_args(Var arglist, Byte next, void *vdata, Objid progr)
     r.v.list[1].type = TYPE_STR;
     r.v.list[1].v.str = unparse_arg_spec(dobj);
     r.v.list[2].type = TYPE_STR;
-    r.v.list[2].v.str = str_dup(db_unparse_prep(prep));
+    r.v.list[2].v.str = str_dup(unparse_prep(prep));
     r.v.list[3].type = TYPE_STR;
     r.v.list[3].v.str = unparse_arg_spec(iobj);
 
