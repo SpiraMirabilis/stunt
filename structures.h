@@ -118,8 +118,10 @@ typedef struct rbtrav rbtrav;
 #pragma pointer_size short
 #endif
 
-/* defined by the database backend (see flatfile_db.h) */
-typedef struct Object Object;
+/* An anonymous object.  Opaque outside the database backend (see
+ * database.h and flatfile_db.h).
+ */
+struct AnonObject;
 
 struct Var {
     union {
@@ -131,7 +133,7 @@ struct Var {
 	rbtree *tree;		/* MAP */
 	rbtrav *trav;		/* ITER */
 	double *fnum;		/* FLOAT */
-	Object *anon;		/* ANON */
+	AnonObject *anon;	/* ANON */
     } v;
     var_type type;
 

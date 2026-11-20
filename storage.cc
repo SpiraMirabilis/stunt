@@ -59,7 +59,7 @@ refcount_overhead(Memory_Type type)
 	return sizeof(int);
 #endif /* MEMO_STRLEN */
     case M_ANON:
-	return MAX(sizeof(int), sizeof(struct Object *));
+	return MAX(sizeof(int), sizeof(struct AnonObject *));
     default:
 	return 0;
     }

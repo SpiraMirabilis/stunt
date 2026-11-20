@@ -92,6 +92,17 @@ typedef struct Object {
     unsigned int nonce;
 } Object;
 
+/* Anonymous objects are ordinary Objects whose `id' is NOTHING except
+ * while a dump is being written or read.  The derived type exists only so
+ * that the rest of the server can hold an opaque pointer (see
+ * structures.h); it adds no members, so the two are freely convertible
+ * within this backend.
+ */
+struct AnonObject : public Object {
+};
+static_assert(sizeof(AnonObject) == sizeof(Object),
+	      "AnonObject must not add members to Object");
+
 /*
  * `parents' can be #-1 (NOTHING), a valid object number, or a list of
  * valid object numbers.  `location' can be #-1 or a valid object
@@ -136,8 +147,9 @@ public:
     void reset_last_used_objid(void) override;
     void set_last_used_objid(Objid oid) override;
     void destroy_object(Objid oid) override;
-    void destroy_anonymous_object(void *obj) override;
-    Object *make_anonymous(Objid oid, Objid last) override;
+    void destroy_anonymous_object(AnonObject *obj) override;
+    void free_anonymous_object(AnonObject *obj) override;
+    AnonObject *make_anonymous(Objid oid, Objid last) override;
     Objid renumber_object(Objid old) override;
     int object_bytes(Var obj) override;
     Objid object_owner2(Var obj) override;
@@ -270,6 +282,7 @@ private:
     Object *priv_dereference(Var v) {
 	return (TYPE_OBJ == v.type) ? priv_find_object(v.v.obj) : v.v.anon;
     }
+    static AnonObject *as_anon(Object *o) { return static_cast<AnonObject *>(o); }
 
     /* properties (flatfile_db_properties.cc) */
     Propdef priv_new_propdef(const char *name);

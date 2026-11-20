@@ -58,7 +58,7 @@ FlatFileDatabase::object_var(Object *o)
 	r.v.obj = o->id;
     } else {
 	r.type = TYPE_ANON;
-	r.v.anon = o;
+	r.v.anon = as_anon(o);
     }
 
     return r;
@@ -175,7 +175,7 @@ FlatFileDatabase::priv_new_anonymous_object(void)
     Object *o;
 
     ensure_new_object();
-    o = objects[num_objects] = (Object *)mymalloc(sizeof(Object), M_ANON);
+    o = objects[num_objects] = (AnonObject *)mymalloc(sizeof(AnonObject), M_ANON);
     o->id = NOTHING;
     num_objects++;
 
@@ -286,7 +286,7 @@ FlatFileDatabase::read_anonymous(DbReader& reader)
 	r.v.anon = NULL;
     } else if (max_objects && (oid < max_objects && objects[oid])) {
 	r.type = TYPE_ANON;
-	r.v.anon = objects[oid];
+	r.v.anon = as_anon(objects[oid]);
 	addref(r.v.anon);
     }
     else {
@@ -301,7 +301,7 @@ FlatFileDatabase::read_anonymous(DbReader& reader)
 	priv_new_anonymous_object();
 	num_objects = sav_objects;
 	r.type = TYPE_ANON;
-	r.v.anon = objects[oid];
+	r.v.anon = as_anon(objects[oid]);
     }
 
     return r;
@@ -327,7 +327,7 @@ FlatFileDatabase::write_anonymous(DbWriter& writer, Var v)
     writer.write_num(oid);
 }
 
-Object *
+AnonObject *
 FlatFileDatabase::make_anonymous(Objid oid, Objid last)
 {
     Object *o = objects[oid];
@@ -356,17 +356,23 @@ FlatFileDatabase::make_anonymous(Objid oid, Objid last)
     /* Last step, reallocate the memory and copy -- anonymous objects
      * require space for reference counting.
      */
-    Object *t = (Object *)mymalloc(sizeof(Object), M_ANON);
-    memcpy(t, o, sizeof(Object));
+    AnonObject *t = (AnonObject *)mymalloc(sizeof(AnonObject), M_ANON);
+    memcpy((Object *)t, o, sizeof(Object));
     myfree(o, M_OBJECT);
 
     return t;
 }
 
 void
-FlatFileDatabase::destroy_anonymous_object(void *obj)
+FlatFileDatabase::free_anonymous_object(AnonObject *obj)
 {
-    Object *o = (Object *)obj;
+    myfree(obj, M_ANON);
+}
+
+void
+FlatFileDatabase::destroy_anonymous_object(AnonObject *obj)
+{
+    Object *o = obj;
     int i;
 
     free_str(o->name);

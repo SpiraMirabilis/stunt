@@ -259,17 +259,32 @@ public:
 				 * must == #-1.
 				 */
 
-    virtual void destroy_anonymous_object(void *) = 0;
-				/* Destroys object, freeing all associated
-				 * storage.
+    virtual void destroy_anonymous_object(AnonObject *) = 0;
+				/* Destroys the object's contents (name,
+				 * verbs, properties, ...) and marks it
+				 * invalid.  The AnonObject itself stays
+				 * allocated until free_anonymous_object() is
+				 * called.
 				 */
 
-    virtual Object *make_anonymous(Objid, Objid) = 0;
+    virtual void free_anonymous_object(AnonObject *) = 0;
+				/* Releases the storage of an anonymous object
+				 * whose reference count has dropped to zero.
+				 *
+				 * NOTE: the server keeps an anonymous object's
+				 * reference count and garbage-collector color
+				 * in the header of its allocation, so a
+				 * backend must allocate every AnonObject with
+				 * mymalloc(..., M_ANON) and release it with
+				 * myfree(..., M_ANON).
+				 */
+
+    virtual AnonObject *make_anonymous(Objid, Objid) = 0;
 				/* Makes the specified object anonymous by
 				 * removing it from the collection of numbered
 				 * objects.  Resets the high-water mark to the
-				 * last high-water mark.  Returns an opaque
-				 * pointer to the object.
+				 * last high-water mark.  Returns the new
+				 * anonymous object.
 				 */
 
     virtual Objid renumber_object(Objid) = 0;

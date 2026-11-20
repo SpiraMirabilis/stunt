@@ -164,7 +164,7 @@ aux_free(Var v)
 	break;
     case TYPE_ANON:
 	assert(db->object_has_flag2(v, FLAG_INVALID));
-	myfree(v.v.anon, M_ANON);
+	db->free_anonymous_object(v.v.anon);
 	break;
     }
 }
@@ -220,14 +220,14 @@ complex_free_var(Var v)
 		if (db->object_has_flag2(v, FLAG_RECYCLED)) {
 		    gc_set_color(v.v.anon, GC_BLACK);
 		    if (!gc_is_buffered(v.v.anon))
-			myfree(v.v.anon, M_ANON);
+			db->free_anonymous_object(v.v.anon);
 		}
 		else if (db->object_has_flag2(v, FLAG_INVALID)) {
 		    incr_quota(db->object_owner2(v));
 		    db->destroy_anonymous_object(v.v.anon);
 		    gc_set_color(v.v.anon, GC_BLACK);
 		    if (!gc_is_buffered(v.v.anon))
-			myfree(v.v.anon, M_ANON);
+			db->free_anonymous_object(v.v.anon);
 		}
 		else {
 		    queue_anonymous_object(v);
@@ -268,12 +268,12 @@ complex_free_var(Var v)
     case TYPE_ANON:
 	if (v.v.anon && delref(v.v.anon) == 0) {
 	    if (db->object_has_flag2(v, FLAG_RECYCLED)) {
-		myfree(v.v.anon, M_ANON);
+		db->free_anonymous_object(v.v.anon);
 	    }
 	    else if (db->object_has_flag2(v, FLAG_INVALID)) {
 		incr_quota(db->object_owner2(v));
 		db->destroy_anonymous_object(v.v.anon);
-		myfree(v.v.anon, M_ANON);
+		db->free_anonymous_object(v.v.anon);
 	    }
 	    else {
 		queue_anonymous_object(v);
