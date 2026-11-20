@@ -118,15 +118,14 @@ static int do_mysql_connect(MYSQL_CONN *wrapper, const char *host_name, const ch
 	if (conn == NULL) {
 		snprintf(error_string, MOOSQL_ERROR_LEN, "mysql_init failed");
 		destroySqlConn(wrapper);
-		wrapper = NULL;
 		return 0;
 	}
 	if (mysql_real_connect(conn, host_name, user_name, password,
 				db_name, port_num, socket_name, flags) == NULL) {
 		snprintf(error_string, MOOSQL_ERROR_LEN, "Error %u (%s)",
 				mysql_errno(conn), mysql_error(conn));
+		mysql_close(conn);
 		destroySqlConn(wrapper);
-		wrapper = NULL;
 		return 0;
 	}
 	wrapper->active = 1;
@@ -139,9 +138,9 @@ static int do_mysql_connect(MYSQL_CONN *wrapper, const char *host_name, const ch
 	wrapper->numRows = 0;
 	wrapper->row_type = MODE_KEY_VALUE_PAIR;
 	wrapper->convert_types = 1;
-	snprintf(wrapper->server, MOOSQL_STRING_LEN, host_name, "%s");
-	snprintf(wrapper->username, MOOSQL_STRING_LEN, user_name, "%s");
-	snprintf(wrapper->database, MOOSQL_STRING_LEN, db_name, "%s");
+	snprintf(wrapper->server, MOOSQL_STRING_LEN, "%s", host_name);
+	snprintf(wrapper->username, MOOSQL_STRING_LEN, "%s", user_name);
+	snprintf(wrapper->database, MOOSQL_STRING_LEN, "%s", db_name);
 	wrapper->conn = conn;
 	next_mysql_connection--;
 
@@ -819,8 +818,8 @@ bf_mysql_connect(Var arglist, Byte next, void *vdata, Objid progr) {
 	wrapper = newSqlConn(cid);
 	if (wrapper == NULL)
 		return make_error_pack(E_QUOTA);
-	do_mysql_connect(wrapper, hostname, username, password, dbname, port, NULL, CLIENT_MULTI_STATEMENTS, error_string);
-	if (wrapper == NULL || wrapper->conn == NULL) {
+	/* on failure, do_mysql_connect() frees wrapper; don't touch it */
+	if (!do_mysql_connect(wrapper, hostname, username, password, dbname, port, NULL, CLIENT_MULTI_STATEMENTS, error_string)) {
 		/* an error happened in the connect, return that as a STR */
 		r.type = TYPE_STR;
 		r.v.str = str_dup(error_string);
