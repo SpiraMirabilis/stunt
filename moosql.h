@@ -24,7 +24,7 @@
 #include "utils.h"
 #include "list.h"
 #include "map.h"
-#include "yajl_parse.h"
+#include "yajl/yajl_parse.h"
 #include "json.h"
 #include <map>
 

@@ -184,7 +184,7 @@ json_handle_integer(void *ctx, long integerVal)
 {
     struct parse_context *pctx = (struct parse_context *)ctx;
     Var v;
-    v = new_int((int)integerVal);
+    v = Var::new_int((int)integerVal);
     PUSH(pctx->top, v);
     return 1;
 }
@@ -224,7 +224,7 @@ json_handle_string(void *ctx, const unsigned char *stringVal, unsigned int strin
 	case TYPE_INT:
 	    {
 		char *p;
-		v = new_int(strtol(val, &p, 10));
+		v = Var::new_int(strtol(val, &p, 10));
 		break;
 	    }
 	case TYPE_FLOAT:

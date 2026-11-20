@@ -27,8 +27,8 @@
   policies, either expressed or implied, of Todd Sundsted.
  *****************************************************************************/
 
-#include "yajl_parse.h"
-#include "yajl_gen.h"
+#include "yajl/yajl_parse.h"
+#include "yajl/yajl_gen.h"
 
 
 struct stack_item {
