@@ -278,10 +278,19 @@ FlatFileDatabase::destroy_object(Objid oid)
 Var
 FlatFileDatabase::read_anonymous(DbReader& reader)
 {
-    Var r;
-    int oid;
+    return priv_anon_from_dump_id(reader.read_num());
+}
 
-    if ((oid = reader.read_num()) == NOTHING) {
+/* Returns a new reference to the anonymous object with dump id OID,
+ * creating a placeholder for it if this is the first reference seen while
+ * loading.  NOTHING denotes an invalid (recycled) anonymous object.
+ */
+Var
+FlatFileDatabase::priv_anon_from_dump_id(Objid oid)
+{
+    Var r;
+
+    if (oid == NOTHING) {
 	r.type = TYPE_ANON;
 	r.v.anon = NULL;
     } else if (max_objects && (oid < max_objects && objects[oid])) {
@@ -310,21 +319,29 @@ FlatFileDatabase::read_anonymous(DbReader& reader)
 void
 FlatFileDatabase::write_anonymous(DbWriter& writer, Var v)
 {
-    Objid oid;
-    Object *o = (Object *)v.v.anon;
+    writer.write_num(priv_anon_dump_id(v));
+}
+
+/* Returns the dump id of anonymous object V, assigning the next free id
+ * (and entering the object in the object table, so that the dump writes
+ * it) the first time V is seen during a dump.  Ids are therefore assigned
+ * in the order values are written.  Returns NOTHING for invalid objects.
+ */
+Objid
+FlatFileDatabase::priv_anon_dump_id(Var v)
+{
+    Object *o = v.v.anon;
 
     if (!is_valid(v))
-	oid = NOTHING;
-    else if (o->id != NOTHING)
-	oid = o->id;
-    else {
+	return NOTHING;
+    if (o->id == NOTHING) {
 	ensure_new_object();
 	objects[num_objects] = o;
-	oid = o->id = num_objects;
+	o->id = num_objects;
 	num_objects++;
     }
 
-    writer.write_num(oid);
+    return o->id;
 }
 
 AnonObject *

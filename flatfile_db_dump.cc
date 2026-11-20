@@ -1101,8 +1101,15 @@ FlatFileDatabase::dump_database(Dump_Reason reason)
 
     success = 1;
     if ((f = fopen(temp_name, "w")) != 0) {
-	DbWriter writer(f);
-	if (!write_db_file(writer, reason_names[reason])) {
+	int written;
+
+	if (dump_json)
+	    written = write_json_file(f, reason_names[reason]);
+	else {
+	    DbWriter writer(f);
+	    written = write_db_file(writer, reason_names[reason]);
+	}
+	if (!written) {
 	    log_perror("Trying to dump database");
 	    fclose(f);
 	    remove(temp_name);
@@ -1185,8 +1192,21 @@ FlatFileDatabase::load(void)
     str_intern_open(0);
 
     oklog("LOADING: %s\n", input_db_name);
-    DbReader reader(input_db);
-    if (!read_db_file(reader)) {
+
+    /* A JSONL dump starts with `{'; the text format with `**'. */
+    int c = fgetc(input_db);
+    int loaded;
+
+    if (c != EOF)
+	ungetc(c, input_db);
+    if (c == '{') {
+	oklog("LOADING: (JSONL format)\n");
+	loaded = read_json_file(input_db);
+    } else {
+	DbReader reader(input_db);
+	loaded = read_db_file(reader);
+    }
+    if (!loaded) {
 	errlog("DB_LOAD: Cannot load database!\n");
 	return 0;
     }
@@ -1196,6 +1216,19 @@ FlatFileDatabase::load(void)
     str_intern_close();
 
     fclose(input_db);
+    return 1;
+}
+
+int
+FlatFileDatabase::set_dump_format(const char *format)
+{
+    if (!strcmp(format, "text"))
+	dump_json = false;
+    else if (!strcmp(format, "jsonl"))
+	dump_json = true;
+    else
+	return 0;
+
     return 1;
 }
 

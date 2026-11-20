@@ -1585,6 +1585,7 @@ main(int argc, char **argv)
     const char *script_line = 0;
     int script_file_first = 0;
     int emergency = 0;
+    int dump_jsonl = 0;
     Var desc;
     slistener *l;
 
@@ -1597,6 +1598,9 @@ main(int argc, char **argv)
 	switch (argv[0][1]) {
 	case 'e':		/* Emergency wizard mode */
 	    emergency = 1;
+	    break;
+	case 'J':		/* Write the database as JSONL */
+	    dump_jsonl = 1;
 	    break;
 	case 'l':		/* Specified log file */
 	    if (argc > 1) {
@@ -1667,17 +1671,22 @@ main(int argc, char **argv)
 	state.read_connections = read_active_connections;
 	db->set_runtime_state(state);
     }
+    if (dump_jsonl && !db->set_dump_format("jsonl")) {
+	fprintf(stderr, "This database backend cannot write JSONL dumps.\n");
+	exit(1);
+    }
 
     if ((emergency && (script_file || script_line))
 	|| !db->initialize(&argc, &argv)
 	|| !network_initialize(argc, argv, &desc)) {
-	fprintf(stderr, "Usage: %s [-e] [-f script-file] [-c script-line] [-l log-file] %s %s\n",
+	fprintf(stderr, "Usage: %s [-e] [-J] [-f script-file] [-c script-line] [-l log-file] %s %s\n",
 		this_program, db->usage_string(), network_usage_string());
 	fprintf(stderr, "Options:\n");
 	fprintf(stderr, "\t-e\t\temergency wizard mode\n");
 	fprintf(stderr, "\t-f\t\tfile to load and pass to `#0:do_start_script()'\n");
 	fprintf(stderr, "\t-c\t\tline to pass to `#0:do_start_script()'\n");
-	fprintf(stderr, "\t-l\t\toptional log file\n\n");
+	fprintf(stderr, "\t-l\t\toptional log file\n");
+	fprintf(stderr, "\t-J\t\twrite the database in JSONL format (input format is detected)\n\n");
 	fprintf(stderr, "The emergency mode switch (-e) may not be used with either the file (-f) or line (-c) options.\n\n");
 	fprintf(stderr, "Both the file and line options may be specified. Their order on the command line determines the order of their invocation.\n\n");
 	fprintf(stderr, "Examples: \n");

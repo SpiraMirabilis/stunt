@@ -28,6 +28,10 @@
 #ifndef FlatFileDatabase_h
 #define FlatFileDatabase_h 1
 
+#include <string>
+#include <utility>
+#include <vector>
+
 #include "my-stdio.h"
 
 #include "config.h"
@@ -41,9 +45,14 @@ struct Verbdef {
     const char *name;
     Program *program;
     Objid owner;
-    short perms;
+    short perms;		/* flags | dobj << DOBJSHIFT | iobj << IOBJSHIFT */
     short prep;
 };
+
+#define DOBJSHIFT  4
+#define IOBJSHIFT  6
+#define OBJMASK    0x3
+#define PERMMASK   0xF
 
 typedef struct Proplist Proplist;
 typedef struct Propdef Propdef;
@@ -128,6 +137,9 @@ typedef struct Object4 {
     Pval *propval;
 } Object4;
 
+struct JNode;			/* see flatfile_db_json.cc */
+class JsonWriter;
+
 class FlatFileDatabase : public Database
 {
 public:
@@ -193,6 +205,7 @@ public:
     int is_property_defined_on(const PropRef& h, Var obj) override;
     int add_verb(Var obj, const char *vnames, Objid owner, unsigned flags, db_arg_spec dobj, db_prep_spec prep, db_arg_spec iobj) override;
     Var all_verb_names(Var obj) override;
+    int set_dump_format(const char *format) override;
     std::optional<VerbRef> find_command_verb(Objid oid, const char *verb, db_arg_spec dobj, unsigned prep, db_arg_spec iobj) override;
     std::optional<VerbRef> find_callable_verb(Var recv, const char *verb) override;
     std::optional<VerbRef> find_defined_verb(Var obj, const char *vname, int allow_numbers) override;
@@ -240,6 +253,18 @@ private:
 	int index;		/* -1 if not found */
     };
 
+    /* A property value read from a JSONL record, waiting for the whole
+     * hierarchy to be loaded so its slot can be computed.
+     */
+    struct PendingPropval {
+	Object *object;
+	Objid definer;
+	std::string name;
+	Var value;
+	int owner;
+	int perms;
+    };
+
     enum Dump_Reason {
 	DUMP_SHUTDOWN, DUMP_CHECKPOINT, DUMP_PANIC
     };
@@ -247,6 +272,8 @@ private:
     /* objects (flatfile_db_objects.cc) */
     Object *priv_find_object(Objid oid);
     Var object_var(Object *o);
+    Objid priv_anon_dump_id(Var v);
+    Var priv_anon_from_dump_id(Objid oid);
     void extend(unsigned int new_objects);
     void ensure_new_object(void);
     void priv_assign_nonce(Object *o);
@@ -360,6 +387,20 @@ private:
     int verbcache_hit = 0;
     int verbcache_neg_hit = 0;
     int verbcache_miss = 0;
+
+    /* JSONL dump format (flatfile_db_json.cc) */
+    void priv_property_layout(Object *o,
+			      std::vector<std::pair<Object *, int> >& out);
+    void json_gen_value(JsonWriter& g, Var v);
+    void json_write_object(FILE *f, Objid oid, int anonymous);
+    int write_json_file(FILE *f, const char *reason);
+    Var json_value(const JNode& n);
+    void json_read_object(const JNode& rec, Object *o,
+			  std::vector<PendingPropval>& pending);
+    bool json_place_propvals(Object *o, std::vector<PendingPropval>& pending,
+			     size_t begin, size_t end);
+    int read_json_file(FILE *f);
+    bool dump_json = false;	/* write JSONL instead of the text format */
 
     /* DB files. */
     char *input_db_name = nullptr;

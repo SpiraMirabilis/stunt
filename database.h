@@ -668,6 +668,15 @@ public:
 				 * these as no-ops.
 				 */
 
+    /**** dump format ****/
+
+    virtual int set_dump_format(const char *format) { return 0; }
+				/* Selects the format in which the database is
+				 * written (e.g. "text" or "jsonl").  Returns
+				 * false if the backend does not support it.
+				 * Backends without a dump file may ignore this.
+				 */
+
     /**** runtime state ****/
 
     void set_runtime_state(const RuntimeState& state) { runtime = state; }

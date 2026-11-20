@@ -39,10 +39,6 @@
 
 /*********** Verbs ***********/
 
-#define DOBJSHIFT  4
-#define IOBJSHIFT  6
-#define OBJMASK    0x3
-#define PERMMASK   0xF
 
 /*********** Verb references ***********/
 
