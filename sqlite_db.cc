@@ -397,7 +397,7 @@ SqliteDatabase::build_batch(bool full, bool audit)
     if (full || b->meta_fp != last_meta) {
 	b->write_meta = true;
 	b->meta_int = {
-	    {"schema_version", 1},
+	    {"schema_version", schema_version},
 	    {"db_version", current_db_version},
 	    {"last_used_objid", last_used_objid()},
 	    {"next_anon", next_anon},
@@ -762,6 +762,30 @@ SqliteDatabase::create_new_db(void)
     return true;
 }
 
+/* Copies the SQLite database FROM to the new file TO. */
+bool
+SqliteDatabase::copy_db(const char *from, const std::string& to)
+{
+    SqlConn c;
+    std::string sql = "VACUUM INTO '";
+
+    for (char ch : to) {
+	sql += ch;
+	if (ch == '\'')
+	    sql += ch;
+    }
+    sql += "'";
+
+    remove_db_files(to);
+    if (!c.open(from, false) || !c.exec(sql.c_str())) {
+	errlog("SQLITE: Copying %s: %s\n", from, c.error.c_str());
+	c.close();
+	remove_db_files(to);
+	return false;
+    }
+    return true;
+}
+
 static bool
 same_file(const char *a, const char *b)
 {
@@ -962,28 +986,51 @@ SqliteDatabase::initialize(int *pargc, char ***pargv)
 int
 SqliteDatabase::load(void)
 {
-    bool in_place = false;
+    bool rebuild = true;	/* write a new database from memory */
 
     if (!input_is_sqlite) {
 	if (!FlatFileDatabase::load())
 	    return 0;
     } else {
+	bool in_place = !flat_mode && same_file(input_db_name, dump_db_name);
+	std::string copy = std::string(dump_db_name) + ".#new#";
+	bool copied = false, old_format = false;
 	bool ok;
-
-	in_place = !flat_mode && same_file(input_db_name, dump_db_name);
 
 	str_intern_open(0);
 	oklog("LOADING: %s\n", input_db_name);
 	oklog("LOADING: (SQLite format)\n");
-	lazy = !flat_mode;
 	ok = conn.open(input_db_name, false);
 	if (!ok)
 	    errlog("SQLITE: %s\n", conn.error.c_str());
+	ok = ok && check_schema(&old_format);
+	lazy = !flat_mode && !old_format;
+	rebuild = !lazy;
+	if (ok && lazy && !in_place) {
+	    /* Work on a copy, which becomes the output file once it has
+	     * been loaded.
+	     */
+	    conn.close();
+	    copied = true;
+	    ok = copy_db(input_db_name, copy) && conn.open(copy.c_str(), false);
+	    if (!ok && !conn.error.empty())
+		errlog("SQLITE: %s\n", conn.error.c_str());
+	}
 	ok = ok && load_db();
 	str_intern_close();
-	if (!lazy)
+	if (!lazy || copied)
 	    conn.close();
+	if (ok && copied) {
+	    remove((std::string(db_path) + "-wal").c_str());
+	    remove((std::string(db_path) + "-shm").c_str());
+	    if (rename(copy.c_str(), db_path) != 0) {
+		log_perror("Renaming new SQLite database");
+		ok = false;
+	    }
+	}
 	if (!ok) {
+	    if (copied)
+		remove_db_files(copy);
 	    errlog("DB_LOAD: Cannot load database!\n");
 	    return 0;
 	}
@@ -993,16 +1040,8 @@ SqliteDatabase::load(void)
 
     if (flat_mode)
 	return 1;
-    if (!in_place) {
-	/* Whatever is still unloaded is copied from the input database,
-	 * and read from the new one from now on.
-	 */
-	bool ok = create_new_db();
-
-	conn.close();
-	if (!ok)
-	    return 0;
-    }
+    if (rebuild && !create_new_db())
+	return 0;
     if (!conn.is_open() && !conn.open(db_path, false)) {
 	errlog("SQLITE: %s\n", conn.error.c_str());
 	return 0;

@@ -26,7 +26,10 @@
 #include "utils.h"
 #include "version.h"
 
-static const int schema_version = 1;
+/* Schema version 1 had no propvals.has_anon and could hold lists and maps
+ * as JSON.  A version 1 database is loaded in full and rewritten.
+ */
+const int SqliteDatabase::schema_version = 2;
 
 /* The value codec.  Lists and maps were first stored as JSON ("json-1");
  * now they are stored in the binary format below ("bin-1").  The two can
@@ -204,7 +207,10 @@ SqliteDatabase::create_schema(SqlConn& c)
 	"  perms INTEGER NOT NULL,"
 	"  type INTEGER NOT NULL,"
 	"  value,"
-	"  PRIMARY KEY (object, definer, name));");
+	"  has_anon INTEGER NOT NULL DEFAULT 0,"
+	"  PRIMARY KEY (object, definer, name));"
+	/* The values that refer to anonymous objects. */
+	"CREATE INDEX propvals_anon ON propvals (object) WHERE has_anon;");
 }
 
 sqlite3_int64
@@ -218,20 +224,26 @@ SqliteDatabase::meta_int(const char *key, sqlite3_int64 dflt)
     return dflt;
 }
 
+/* Checks that we can read the database on `conn'.  *OLD_FORMAT is set if
+ * it is in an older format, which has to be rewritten.
+ */
 bool
-SqliteDatabase::check_schema(void)
+SqliteDatabase::check_schema(bool *old_format)
 {
     Stmt s(conn, "SELECT value FROM meta WHERE key = 'codec'");
     std::string codec;
+    sqlite3_int64 version = meta_int("schema_version", -1);
 
-    if (meta_int("schema_version", -1) != schema_version) {
+    if (version != schema_version && version != 1) {
 	errlog("SQLITE: Unsupported schema version %lld (expected %d)\n",
-	       (long long) meta_int("schema_version", -1), schema_version);
+	       (long long) version, schema_version);
 	return false;
     }
+    *old_format = version != schema_version;
     if (s.step() == SQLITE_ROW)
 	codec = s.col_blob(0);
-    if (codec != codec_name && codec != old_codec_name) {
+    if (codec != codec_name
+	&& !(*old_format && codec == old_codec_name)) {
 	errlog("SQLITE: Unsupported value codec \"%s\" (expected \"%s\")\n",
 	       codec.c_str(), codec_name);
 	return false;
@@ -724,9 +736,6 @@ SqliteDatabase::load_db(void)
     Objid last;
     bool ok = true;
 
-    if (!check_schema())
-	return false;
-
     last = (Objid) meta_int("last_used_objid", -1);
     next_anon = meta_int("next_anon", 1);
 
@@ -980,10 +989,13 @@ bin_put(std::string& o, Var v, const FlatFileDatabase::AnonResolver& anon)
 /* Binds the type code of V to column TYPE_COL and its value to the next
  * column.  Iterators have already been replaced by their current value,
  * and B.anon_refs holds the numbers of the anonymous objects V refers to.
+ * Returns whether the stored value refers to an anonymous object by number.
  */
-void
+bool
 SqliteDatabase::bind_value(Stmt& s, int type_col, Var v, Batch& b)
 {
+    bool has_anon = false;
+
     s.bind_int(type_col, (int) v.type & TYPE_DB_MASK);
 
     switch ((int) v.type) {
@@ -1007,8 +1019,10 @@ SqliteDatabase::bind_value(Stmt& s, int type_col, Var v, Batch& b)
     case TYPE_ANON:
 	{
 	    auto it = b.anon_refs.find(v.v.anon);
-	    s.bind_int(type_col + 1, it == b.anon_refs.end() ? NOTHING
-							     : it->second);
+	    Objid n = it == b.anon_refs.end() ? NOTHING : it->second;
+
+	    s.bind_int(type_col + 1, n);
+	    has_anon = n != NOTHING;
 	}
 	break;
     case TYPE_LIST:
@@ -1017,9 +1031,13 @@ SqliteDatabase::bind_value(Stmt& s, int type_col, Var v, Batch& b)
 	    double t0 = now_seconds();
 	    std::string enc(1, (char) BIN_V1);
 
-	    bin_put(enc, v, [&b](Var a) -> Objid {
+	    bin_put(enc, v, [&b, &has_anon](Var a) -> Objid {
 		    auto it = b.anon_refs.find(a.v.anon);
-		    return it == b.anon_refs.end() ? NOTHING : it->second;
+		    Objid n = it == b.anon_refs.end() ? NOTHING : it->second;
+
+		    if (n != NOTHING)
+			has_anon = true;
+		    return n;
 		});
 	    b.encode_seconds += now_seconds() - t0;
 	    s.bind_blob(type_col + 1, enc.data(), enc.size());
@@ -1031,6 +1049,8 @@ SqliteDatabase::bind_value(Stmt& s, int type_col, Var v, Batch& b)
 	s.bind_null(type_col + 1);
 	break;
     }
+
+    return has_anon;
 }
 
 /* Runs batch B as one transaction on connection C, recording the outcome
@@ -1137,15 +1157,15 @@ SqliteDatabase::run_batch(SqlConn& c, Batch& b)
     for (size_t i = 0; ok && i < b.propvals.size(); i++) {
 	const Batch::PropvalRow& r = b.propvals[i];
 	Stmt s(c, "INSERT OR REPLACE INTO propvals (object, definer, name,"
-		  " owner, perms, type, value)"
-		  " VALUES (?, ?, ?, ?, ?, ?, ?)");
+		  " owner, perms, type, value, has_anon)"
+		  " VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
 
 	s.bind_int(1, r.object);
 	s.bind_int(2, r.definer);
 	s.bind_blob(3, r.name, strlen(r.name));
 	s.bind_int(4, r.owner);
 	s.bind_int(5, r.perms);
-	bind_value(s, 6, r.value, b);
+	s.bind_int(8, bind_value(s, 6, r.value, b));
 	ok = s.done();
     }
 
