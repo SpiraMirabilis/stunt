@@ -149,12 +149,9 @@ public:
     void set_object_name(Objid oid, const char *name) override;
     Var object_parents(Objid oid) override;
     Var object_children(Objid oid) override;
-    int count_children(Objid oid) override;
-    int for_all_children(Objid oid, int (*func) (void *, Objid), void *data) override;
     int change_parents(Var obj, Var new_parents, Var anon_kids) override;
     Objid object_location(Objid oid) override;
-    int count_contents(Objid oid) override;
-    int for_all_contents(Objid oid, int (*func) (void *, Objid), void *data) override;
+    Var object_contents(Objid oid) override;
     void change_location(Objid oid, Objid new_location) override;
     int object_has_flag2(Var obj, db_object_flag f) override;
     void set_object_flag2(Var obj, db_object_flag f) override;
@@ -171,9 +168,8 @@ public:
     int add_propdef(Var obj, const char *pname, Var value, Objid owner, unsigned flags) override;
     int rename_propdef(Var obj, const char *old, const char *_new) override;
     int delete_propdef(Var obj, const char *pname) override;
-    int count_propdefs(Var obj) override;
-    int for_all_propdefs(Var obj, int (*func) (void *, const char *), void *data) override;
-    int for_all_propvals(Var obj, int (*func) (void *, Var), void *data) override;
+    Var all_propdef_names(Var obj) override;
+    void for_each_propval(Var obj, const std::function<void(Var)>& f) override;
     std::optional<PropRef> find_property(Var obj, const char *name, Var *value) override;
     Var property_value(const PropRef& h) override;
     void set_property_value(const PropRef& h, Var value) override;
@@ -184,8 +180,7 @@ public:
     int property_allows(const PropRef& h, Objid progr, db_prop_flag flag) override;
     int is_property_defined_on(const PropRef& h, Var obj) override;
     int add_verb(Var obj, const char *vnames, Objid owner, unsigned flags, db_arg_spec dobj, db_prep_spec prep, db_arg_spec iobj) override;
-    int count_verbs(Var obj) override;
-    int for_all_verbs(Var obj, int (*func) (void *data, const char *vname), void *data) override;
+    Var all_verb_names(Var obj) override;
     std::optional<VerbRef> find_command_verb(Objid oid, const char *verb, db_arg_spec dobj, unsigned prep, db_arg_spec iobj) override;
     std::optional<VerbRef> find_callable_verb(Var recv, const char *verb) override;
     std::optional<VerbRef> find_defined_verb(Var obj, const char *vname, int allow_numbers) override;

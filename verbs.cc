@@ -34,23 +34,6 @@
 #include "utils.h"
 #include "verbs.h"
 
-struct verb_data {
-    Var r;
-    int i;
-};
-
-static int
-add_to_list(void *data, const char *verb_name)
-{
-    struct verb_data *d = (struct verb_data *)data;
-
-    d->i++;
-    d->r.v.list[d->i].type = TYPE_STR;
-    d->r.v.list[d->i].v.str = str_ref(verb_name);
-
-    return 0;
-}
-
 static package
 bf_verbs(Var arglist, Byte next, void *vdata, Objid progr)
 {				/* (object) */
@@ -64,14 +47,8 @@ bf_verbs(Var arglist, Byte next, void *vdata, Objid progr)
 	return make_error_pack(E_INVARG);
     else if (!db->object_allows(obj, progr, FLAG_READ))
 	return make_error_pack(E_PERM);
-    else {
-	struct verb_data d;
-	d.r = new_list(db->count_verbs(obj));
-	d.i = 0;
-	db->for_all_verbs(obj, add_to_list, &d);
-
-	return make_var_pack(d.r);
-    }
+    else
+	return make_var_pack(db->all_verb_names(obj));
 }
 
 static enum error

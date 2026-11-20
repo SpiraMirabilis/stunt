@@ -141,25 +141,19 @@ FlatFileDatabase::find_verbdef_by_name(Object * o, const char *vname, int check_
     return -1;
 }
 
-int
-FlatFileDatabase::count_verbs(Var obj)
-{
-    return priv_dereference(obj)->nverbdefs;
-}
-
-int
-FlatFileDatabase::for_all_verbs(Var obj,
-		 int (*func) (void *data, const char *vname),
-		 void *data)
+Var
+FlatFileDatabase::all_verb_names(Var obj)
 {
     Object *o = priv_dereference(obj);
+    Var r = new_list(o->nverbdefs);
     int i;
 
-    for (i = 0; i < o->nverbdefs; i++)
-	if ((*func) (data, o->verbdefs[i].name))
-	    return 1;
+    for (i = 0; i < o->nverbdefs; i++) {
+	r.v.list[i + 1].type = TYPE_STR;
+	r.v.list[i + 1].v.str = str_ref(o->verbdefs[i].name);
+    }
 
-    return 0;
+    return r;
 }
 
 void

@@ -804,24 +804,6 @@ FlatFileDatabase::object_children(Objid oid)
 }
 
 int
-FlatFileDatabase::count_children(Objid oid)
-{
-    return listlength(objects[oid]->children);
-}
-
-int
-FlatFileDatabase::for_all_children(Objid oid, int (*func) (void *, Objid), void *data)
-{
-    int i, c = count_children(oid);
-
-    for (i = 1; i <= c; i++)
-	if (func(data, objects[oid]->children.v.list[i].v.obj))
-	    return 1;
-
-    return 0;
-}
-
-int
 FlatFileDatabase::check_for_duplicates(Var list)
 {
     int i, j, c;
@@ -949,22 +931,10 @@ FlatFileDatabase::priv_object_contents(Object *o)
     return o->contents;
 }
 
-int
-FlatFileDatabase::count_contents(Objid oid)
+Var
+FlatFileDatabase::object_contents(Objid oid)
 {
-    return listlength(objects[oid]->contents);
-}
-
-int
-FlatFileDatabase::for_all_contents(Objid oid, int (*func) (void *, Objid), void *data)
-{
-    int i, c = count_contents(oid);
-
-    for (i = 1; i <= c; i++)
-	if (func(data, objects[oid]->contents.v.list[i].v.obj))
-	    return 1;
-
-    return 0;
+    return var_ref(priv_object_contents(objects[oid]));
 }
 
 void

@@ -642,21 +642,13 @@ move_to_nothing(Objid oid)
     return 0;
 }
 
-static int
-first_proc(void *data, Objid oid)
-{
-    Objid *oidp = (Objid *)data;
-
-    *oidp = oid;
-    return 1;
-}
-
+/* Returns the first object in LIST (consuming it), or NOTHING. */
 static Objid
-get_first(Objid oid, int (Database::*for_all) (Objid, int (*)(void *, Objid), void *))
+get_first(Var list)
 {
-    Objid result = NOTHING;
+    Objid result = listlength(list) > 0 ? list.v.list[1].v.obj : NOTHING;
 
-    (db->*for_all)(oid, first_proc, &result);
+    free_var(list);
 
     return result;
 }
@@ -728,7 +720,7 @@ bf_recycle(Var arglist, Byte func_pc, void *vdata, Objid progr)
 	if (TYPE_OBJ == obj.type) {
 	    Objid c, oid = obj.v.obj;
 
-	    while ((c = get_first(oid, &Database::for_all_contents)) != NOTHING)
+	    while ((c = get_first(db->object_contents(oid))) != NOTHING)
 		if (move_to_nothing(c))
 		    return make_call_pack(2, data);
 
@@ -740,7 +732,7 @@ bf_recycle(Var arglist, Byte func_pc, void *vdata, Objid progr)
 	    /* we can now be confident that OID has no contents and no location */
 
 	    /* do the same thing for the inheritance hierarchy */
-	    while ((c = get_first(oid, &Database::for_all_children)) != NOTHING) {
+	    while ((c = get_first(db->object_children(oid))) != NOTHING) {
 		Var cp = db->object_parents(c);
 		Var op = db->object_parents(oid);
 		if (cp.is_obj()) {

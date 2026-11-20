@@ -20,6 +20,7 @@
 
 #include <stdbool.h>
 
+#include <functional>
 #include <optional>
 
 #include "config.h"
@@ -175,10 +176,9 @@ struct VerbRef {
  * Ownership convention: every method that returns a string, Var or Program
  * returns a NEW reference, which the caller must eventually free
  * (free_str(), free_var(), free_program()).  Methods that store a string,
- * Var or Program take ownership of the reference passed to them.  The
- * exceptions are the `for_all_*' iterators, which pass borrowed values to
- * their callbacks.  This lets a backend hand out data it does not keep in
- * memory.
+ * Var or Program take ownership of the reference passed to them.  The one
+ * exception is for_each_propval(), which passes borrowed values to its
+ * callback.  This lets a backend hand out data it does not keep in memory.
  *****************************************************************************/
 
 class Database
@@ -345,20 +345,6 @@ public:
 				 * children (a list) of the given object.
 				 */
 
-    virtual int count_children(Objid) = 0;
-
-    virtual int for_all_children(Objid,
-    			       int (*)(void *, Objid),
-    			       void *) = 0;
-				/* The outcome is unspecified if any of the
-				 * following functions are called during a call
-				 * to for_all_children():
-				 *      create_object()
-				 *      destroy_object()
-				 *      renumber_object()
-				 *      change_parent()
-				 */
-
     virtual int change_parents(Var obj, Var parents, Var anon_kids) = 0;
 				/* change_parents() returns true (and
 				 * actually changes the parent of OBJ) iff
@@ -370,17 +356,9 @@ public:
 
     virtual Objid object_location(Objid) = 0;
 
-    virtual int count_contents(Objid) = 0;
-
-    virtual int for_all_contents(Objid,
-    			       int (*)(void *, Objid),
-    			       void *) = 0;
-				/* The outcome is unspecified if any of the
-				 * following functions are called during a call
-				 * to for_all_contects():
-				 *      destroy_object()
-				 *      renumber_object()
-				 *      change_location()
+    virtual Var object_contents(Objid) = 0;
+				/* Returns a new reference to the list of
+				 * objects whose location is the given object.
 				 */
 
     virtual void change_location(Objid oid, Objid location) = 0;
@@ -450,26 +428,22 @@ public:
 				 * to be deleted).
 				 */
 
-    virtual int count_propdefs(Var) = 0;
-
-    virtual int for_all_propdefs(Var,
-    			       int (*)(void *, const char *),
-    			       void *) = 0;
-				/* for_all_propdefs() does not change the
-				 * reference counts of the property names
-				 * passed to the given callback function.
-				 * Thus, the caller should str_ref() the names
-				 * if the references are to be persistent.
+    virtual Var all_propdef_names(Var) = 0;
+				/* Returns a new list of the names of the
+				 * properties defined directly on the given
+				 * object, in definition order.
 				 */
 
-    virtual int for_all_propvals(Var,
-    			       int (*)(void *, Var),
-    			       void *) = 0;
-				/* for_all_propvals() does not change the
-				 * reference counts of the values passed to
-				 * the given callback function.  Thus, the
-				 * caller should var_ref() the values if the
-				 * references are to be persistent.
+    virtual void for_each_propval(Var,
+				  const std::function<void(Var)>&) = 0;
+				/* Calls the function once for each property
+				 * value stored on the given object, including
+				 * values of inherited properties and `clear'
+				 * values, but not built-in properties.  The
+				 * values are borrowed: the
+				 * function must var_ref() any it keeps, and
+				 * must not modify the database.  Used by the
+				 * garbage collector.
 				 */
 
     virtual std::optional<PropRef> find_property(Var obj, const char *name,
@@ -546,16 +520,10 @@ public:
 				 * be persistent.
 				 */
 
-    virtual int count_verbs(Var) = 0;
-
-    virtual int for_all_verbs(Var,
-    			    int (*)(void *, const char *),
-    			    void *) = 0;
-				/* for_all_verbs() does not change the
-				 * reference counts of the verb names
-				 * passed to the given callback function.
-				 * Thus, the caller should str_ref() the names
-				 * if the references are to be persistent.
+    virtual Var all_verb_names(Var) = 0;
+				/* Returns a new list of the names strings of
+				 * the verbs defined directly on the given
+				 * object, in definition order.
 				 */
 
     virtual std::optional<VerbRef> find_command_verb(Objid oid,

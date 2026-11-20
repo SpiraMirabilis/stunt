@@ -50,9 +50,8 @@ struct match_data {
 };
 
 static int
-match_proc(void *data, Objid oid)
+match_proc(struct match_data *d, Objid oid)
 {
-    struct match_data *d = (struct match_data *)data;
     Var names = aliases(oid);
     const char *objname = db->object_name(oid);
     int i, result = 0;
@@ -109,8 +108,18 @@ match_contents(Objid player, const char *name)
     for (oid = player, step = 0; step < 2; oid = loc, step++) {
 	if (!db->valid(oid))
 	    continue;
-	if (db->for_all_contents(oid, match_proc, &d))
-	    /* We only abort the enumeration for exact ambiguous matches... */
+	Var contents = db->object_contents(oid);
+	Var item;
+	int i, c, ambiguous = 0;
+
+	FOR_EACH(item, contents, i, c)
+	    if (match_proc(&d, item.v.obj)) {
+		/* We only abort the enumeration for exact ambiguous matches... */
+		ambiguous = 1;
+		break;
+	    }
+	free_var(contents);
+	if (ambiguous)
 	    return AMBIGUOUS;
     }
 

@@ -346,38 +346,29 @@ FlatFileDatabase::delete_propdef(Var obj, const char *pname)
     return 0;
 }
 
-int
-FlatFileDatabase::count_propdefs(Var obj)
+Var
+FlatFileDatabase::all_propdef_names(Var obj)
 {
-    return priv_dereference(obj)->propdefs.cur_length;
+    Object *o = priv_dereference(obj);
+    int i, len = o->propdefs.cur_length;
+    Var r = new_list(len);
+
+    for (i = 0; i < len; i++) {
+	r.v.list[i + 1].type = TYPE_STR;
+	r.v.list[i + 1].v.str = str_ref(o->propdefs.l[i].name);
+    }
+
+    return r;
 }
 
-int
-FlatFileDatabase::for_all_propdefs(Var obj, int (*func) (void *, const char *), void *data)
+void
+FlatFileDatabase::for_each_propval(Var obj, const std::function<void(Var)>& f)
 {
-    int i;
     Object *o = priv_dereference(obj);
-    int len = o->propdefs.cur_length;
+    unsigned int i;
 
-    for (i = 0; i < len; i++)
-	if (func(data, o->propdefs.l[i].name))
-	    return 1;
-
-    return 0;
-}
-
-int
-FlatFileDatabase::for_all_propvals(Var obj, int (*func) (void *, Var), void *data)
-{
-    int i;
-    Object *o = priv_dereference(obj);
-    int len = o->nval;
-
-    for (i = 0; i < len; i++)
-	if (func(data, o->propval[i].var))
-	    return 1;
-
-    return 0;
+    for (i = 0; i < o->nval; i++)
+	f(o->propval[i].var);
 }
 
 

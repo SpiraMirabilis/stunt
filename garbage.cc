@@ -166,15 +166,6 @@ is_not_green(Var v)
 typedef void (gc_func)(Var);
 
 static int
-do_obj(void *data, Var v)
-{
-    gc_func *fp = (gc_func *)data;
-    if (v.is_collection() && is_not_green(v))
-	(*fp)(v);
-    return 0;
-}
-
-static int
 do_list(Var v, void *data, int first)
 {
     gc_func *fp = (gc_func *)data;
@@ -196,7 +187,10 @@ static void
 for_all_children(Var v, gc_func *fp)
 {
     if (v.is_object())
-	db->for_all_propvals(v, do_obj, (void *)fp);
+	db->for_each_propval(v, [fp](Var pv) {
+	    if (pv.is_collection() && is_not_green(pv))
+		(*fp)(pv);
+	});
     else if (TYPE_LIST == v.type)
 	listforeach(v, do_list, (void *)fp);
     else if (TYPE_MAP == v.type)
