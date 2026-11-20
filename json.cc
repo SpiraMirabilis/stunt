@@ -184,7 +184,11 @@ json_handle_integer(void *ctx, long integerVal)
 {
     struct parse_context *pctx = (struct parse_context *)ctx;
     Var v;
-    v = Var::new_int((int)integerVal);
+    /* MOO integers are 32 bits; like upstream, fall back to a float */
+    if (integerVal >= MININT && integerVal <= MAXINT)
+	v = Var::new_int((int)integerVal);
+    else
+	v = new_float((double)integerVal);
     PUSH(pctx->top, v);
     return 1;
 }

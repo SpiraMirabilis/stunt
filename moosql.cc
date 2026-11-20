@@ -239,14 +239,25 @@ static void produceRowValue(MYSQL_CONN *wrapper, const MYSQL_ROW *row, int i, Va
 					valPtr->v.str = str_dup(str);
 					valPtr->type = TYPE_STR;
 				}
-			} else { // converting str to int is pretty easy
-				valPtr->type = TYPE_INT;
-				int *f = &valPtr->v.num;
-				int ok = parse_number(str, f, 0);
-				if (!ok) {
-					sanitize_result_string(str);
-					valPtr->v.str = str_dup(str);
-					valPtr->type = TYPE_STR;
+			} else {
+				// MOO integers are 32 bits; larger values (e.g. BIGINT)
+				// become floats, as parse_json() does.
+				char *end;
+				errno = 0;
+				long long n = strtoll(str, &end, 10);
+				if (end != str && *end == '\0' && errno == 0
+				    && n >= MININT && n <= MAXINT) {
+					valPtr->type = TYPE_INT;
+					valPtr->v.num = (int)n;
+				} else {
+					double d;
+					if (parse_float(str, &d)) {
+						*valPtr = new_float(d);
+					} else {
+						sanitize_result_string(str);
+						valPtr->v.str = str_dup(str);
+						valPtr->type = TYPE_STR;
+					}
 				}
 			}
 
@@ -621,18 +632,11 @@ static package bf_mysql_close(Var arglist, Byte next, void *vdata, Objid progr) 
 	if (wrapper == NULL) {
 		r.v.num = 0;
 		return make_var_pack(r);
-	} else {
-		wrapper->active = 0;
-		wrapper->port = 0;
-		wrapper->connect_time = 0;
-		wrapper->last_query_time = 0;
-		r.v.num = 1;
 	}
-	if (mysql_connection_status(wrapper) != 0) {
-		do_mysql_disconnect(wrapper);
-		wrapper->conn = (MYSQL*)0;
-		r.v.num = 1;
-	}
+	/* always tear down, even if the server already dropped the link;
+	 * do_mysql_disconnect() frees wrapper, so don't touch it afterwards */
+	do_mysql_disconnect(wrapper);
+	r.v.num = 1;
 	return make_var_pack(r);
 }
 
@@ -672,12 +676,23 @@ static package nextSqlResult(MYSQL_CONN *wrapper)
 		return make_var_pack(ret);
 
 	} else {
-		wrapper->field_names_len = mysql_num_fields(wrapper->result);
+		unsigned int numFields = mysql_num_fields(wrapper->result);
+		if (numFields > MOOSQL_MAX_FIELDS) {
+			/* field_names etc. are fixed-size arrays; don't overrun them */
+			finishResult(wrapper);
+			snprintf(error_string, MOOSQL_ERROR_LEN,
+				"ERR: query returned %u columns; the maximum is %d",
+				numFields, MOOSQL_MAX_FIELDS);
+			ret.type = TYPE_STR;
+			ret.v.str = str_dup(error_string);
+			return make_var_pack(ret);
+		}
+		wrapper->field_names_len = numFields;
 		assignFieldNames(wrapper);
 		int numRows = mysql_num_rows(wrapper->result);
 		if (numRows < 1) {
-			mysql_free_result(wrapper->result);
-			wrapper->result = NULL;
+			/* also frees the field names assigned above */
+			finishResult(wrapper);
 			ret.type = TYPE_ERR;
 			ret.v.err = E_NONE;
 			return make_var_pack(ret);
@@ -776,10 +791,10 @@ static package bf_mysql_query(Var arglist, Byte next, void *vdata, Objid progr) 
 		free_var(arglist);
 		return make_error_pack(E_INVARG);
 	}
-	const char *query = arglist.v.list[2].v.str;
+	/* query points into arglist, so free it only after the query is sent */
+	int failed = mysql_query(wrapper->conn, arglist.v.list[2].v.str) != 0;
 	free_var(arglist);
-	/* we do the query now. */
-	if (mysql_query(wrapper->conn, query) != 0) /* failed */ {
+	if (failed) {
 		/* there is an error, so we will return that string. similar to below which
 		 * returns a string for a successful query with no result set which is handled in
 		 * process_mysql_query */
@@ -812,14 +827,18 @@ bf_mysql_connect(Var arglist, Byte next, void *vdata, Objid progr) {
 	const char *dbname = arglist.v.list[5].v.str;
 	if (arglist.v.list[0].v.num == 6)
 		cid = arglist.v.list[6].v.obj;
-	free_var(arglist); /* get rid of that now */
 	/* try to connect to mysql server */
 	/* check if we have enough connection slots. */
 	wrapper = newSqlConn(cid);
-	if (wrapper == NULL)
+	if (wrapper == NULL) {
+		free_var(arglist);
 		return make_error_pack(E_QUOTA);
+	}
+	/* hostname etc. point into arglist, so free it only after connecting */
+	int connected = do_mysql_connect(wrapper, hostname, username, password, dbname, port, NULL, CLIENT_MULTI_STATEMENTS, error_string);
+	free_var(arglist);
 	/* on failure, do_mysql_connect() frees wrapper; don't touch it */
-	if (!do_mysql_connect(wrapper, hostname, username, password, dbname, port, NULL, CLIENT_MULTI_STATEMENTS, error_string)) {
+	if (!connected) {
 		/* an error happened in the connect, return that as a STR */
 		r.type = TYPE_STR;
 		r.v.str = str_dup(error_string);
@@ -861,6 +880,10 @@ static package bf_mysql_escape_str(Var arglist, Byte next, void *vdata, Objid pr
 	MYSQL_CONN *wrapper;
 	const char *string;
 	if (arglist.v.list[0].v.num == 2) {
+		if (arglist.v.list[1].type != TYPE_OBJ) {
+			free_var(arglist);
+			return make_error_pack(E_TYPE);
+		}
 		Objid oid = arglist.v.list[1].v.obj;
 		wrapper = resolve_mysql_connection(oid);
 
@@ -876,9 +899,12 @@ static package bf_mysql_escape_str(Var arglist, Byte next, void *vdata, Objid pr
 			return make_error_pack(E_INVARG);
 		}
 
-		if (arglist.v.list[1].type != TYPE_OBJ) return make_error_pack(E_INVARG);
 		string = arglist.v.list[2].v.str;
 	} else {
+		if (arglist.v.list[1].type != TYPE_STR) {
+			free_var(arglist);
+			return make_error_pack(E_TYPE);
+		}
 		wrapper = NULL;
 		string = arglist.v.list[1].v.str;
 	}
