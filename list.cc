@@ -34,6 +34,7 @@
 #include "storage.h"
 #include "structures.h"
 #include "unparse.h"
+#include "utf8.h"
 #include "utils.h"
 #include "server.h"
 
@@ -556,30 +557,25 @@ list_sizeof(Var *list)
 Var
 strrangeset(Var base, int from, int to, Var value)
 {
-    /* base and value are free'd */
-    int index, offset = 0;
-    int val_len = value.v.str.bytes();
-    int base_len = base.v.str.bytes();
-    int lenleft = (from > 1) ? from - 1 : 0;
-    int lenmiddle = val_len;
-    int lenright = (base_len > to) ? base_len - to : 0;
-    int newsize = lenleft + lenmiddle + lenright;
+    /* base and value are free'd; `from' and `to' count characters */
+    Str bs = base.v.str, vs = value.v.str;
+    int chars = bs.chars();
+    int left_chars = (from > 1) ? from - 1 : 0;
+    int right_chars = (chars > to) ? chars - to : 0;
+    int left = str_offset(bs, left_chars);
+    int right_at = str_offset(bs, chars - right_chars);
+    int right = bs.bytes() - right_at;
+    int middle = vs.bytes();
 
     Var ans;
     char *s;
-    const char *b = base.v.str.data(), *v = value.v.str.data();
 
     ans.type = TYPE_STR;
-    s = str_alloc(newsize);
-
-    for (index = 0; index < lenleft; index++)
-	s[offset++] = b[index];
-    for (index = 0; index < lenmiddle; index++)
-	s[offset++] = v[index];
-    for (index = 0; index < lenright; index++)
-	s[offset++] = b[index + to];
-    s[offset] = '\0';
-    ans.v.str = str_seal(s);
+    s = str_alloc(left + middle + right);
+    memcpy(s, bs.data(), left);
+    memcpy(s + left, vs.data(), middle);
+    memcpy(s + left + middle, bs.data() + right_at, right);
+    ans.v.str = str_seal_valid(s, left_chars + vs.chars() + right_chars);
     free_var(base);
     free_var(value);
     return ans;
@@ -588,19 +584,19 @@ strrangeset(Var base, int from, int to, Var value)
 Var
 substr(Var str, int lower, int upper)
 {
+    /* `lower' and `upper' count characters */
     Var r;
 
     r.type = TYPE_STR;
     if (lower > upper)
 	r.v.str = str_dup("");
     else {
-	int loop, index = 0;
-	char *s = str_alloc(upper - lower + 1);
+	int from = str_offset(str.v.str, lower - 1);
+	int to = str_offset(str.v.str, upper);
+	char *s = str_alloc(to - from);
 
-	for (loop = lower - 1; loop < upper; loop++)
-	    s[index++] = str.v.str.data()[loop];
-	s[index] = '\0';
-	r.v.str = str_seal(s);
+	memcpy(s, str.v.str.data() + from, to - from);
+	r.v.str = str_seal_valid(s, upper - lower + 1);
     }
     free_var(str);
     return r;
@@ -611,11 +607,13 @@ strget(Var str, int i)
 {
     Var r;
     char *s;
+    int from = str_offset(str.v.str, i - 1);
+    int n = utf8_char_bytes(str.v.str.data()[from]);
 
     r.type = TYPE_STR;
-    s = str_alloc(1);
-    s[0] = str.v.str.data()[i - 1];
-    r.v.str = str_seal(s);
+    s = str_alloc(n);
+    memcpy(s, str.v.str.data() + from, n);
+    r.v.str = str_seal_valid(s, 1);
     return r;
 }
 
@@ -650,7 +648,7 @@ bf_length(Var arglist, Byte next, void *vdata, Objid progr)
 	break;
     case TYPE_STR:
 	r.type = TYPE_INT;
-	r.v.num = arglist.v.list[1].v.str.bytes();
+	r.v.num = arglist.v.list[1].v.str.chars();
 	break;
     default:
 	free_var(arglist);
@@ -868,6 +866,50 @@ bf_strtr(Var arglist, Byte next, void *vdata, Objid progr)
 }
 
 static package
+bf_chr(Var arglist, Byte next, void *vdata, Objid progr)
+{				/* (code, ...) */
+    int nargs = arglist.v.list[0].v.num;
+    char *s = str_alloc(4 * nargs);
+    int i, len = 0;
+    Var r;
+
+    for (i = 1; i <= nargs; i++) {
+	Var arg = arglist.v.list[i];
+
+	if (arg.type != TYPE_INT || arg.v.num < 0
+	    || !utf8_is_scalar(arg.v.num)) {
+	    enum error e = arg.type != TYPE_INT ? E_TYPE : E_INVARG;
+
+	    myfree(s, M_STRING);
+	    free_var(arglist);
+	    return make_error_pack(e);
+	}
+	len += utf8_encode(arg.v.num, s + len);
+    }
+    r.type = TYPE_STR;
+    r.v.str = str_new(s, len);
+    myfree(s, M_STRING);
+    free_var(arglist);
+    return make_var_pack(r);
+}
+
+static package
+bf_ord(Var arglist, Byte next, void *vdata, Objid progr)
+{				/* (string) */
+    Str s = arglist.v.list[1].v.str;
+    Var r;
+    int n;
+
+    if (s.bytes() == 0) {
+	free_var(arglist);
+	return make_error_pack(E_INVARG);
+    }
+    r = Var::new_int(utf8_decode(s.data(), &n));
+    free_var(arglist);
+    return make_var_pack(r);
+}
+
+static package
 bf_index(Var arglist, Byte next, void *vdata, Objid progr)
 {				/* (source, what [, case-matters [, offset]]) */
     Var r;
@@ -884,12 +926,13 @@ bf_index(Var arglist, Byte next, void *vdata, Objid progr)
     }
     r.type = TYPE_INT;
     {
-	StrView source = arglist.v.list[1].v.str;
+	Str source = arglist.v.list[1].v.str;
 
-	/* an offset past the end leaves nothing to search */
-	if (offset > source.len)
-	    offset = source.len;
-	r.v.num = strindex(StrView(source.p + offset, source.len - offset),
+	/* an offset (in characters) past the end leaves nothing to search */
+	if (offset > source.chars())
+	    offset = source.chars();
+	offset = str_offset(source, offset);
+	r.v.num = strindex(StrView(source.data() + offset, source.bytes() - offset),
 			   arglist.v.list[2].v.str, case_matters);
     }
 
@@ -915,10 +958,13 @@ bf_rindex(Var arglist, Byte next, void *vdata, Objid progr)
     }
     r.type = TYPE_INT;
     {
-	StrView source = arglist.v.list[1].v.str;
+	Str source = arglist.v.list[1].v.str;
+	/* the offset is negative: leave out that many characters at the end */
+	int keep = source.chars() + offset;
 
-	r.v.num = strrindex(StrView(source.p, source.len + offset),
-			    arglist.v.list[2].v.str, case_matters);
+	r.v.num = keep < 0 ? 0
+	    : strrindex(StrView(source.data(), str_offset(source, keep)),
+			arglist.v.list[2].v.str, case_matters);
     }
 
     free_var(arglist);
@@ -1144,7 +1190,7 @@ check_subs_list(Var subs)
 	|| subs.v.list[3].v.list[0].v.num != 9
 	|| subs.v.list[4].type != TYPE_STR)
 	return 1;
-    subj_length = subs.v.list[4].v.str.bytes();
+    subj_length = subs.v.list[4].v.str.chars();
     if (invalid_pair(subs.v.list[1].v.num, subs.v.list[2].v.num,
 		     subj_length))
 	return 1;
@@ -1207,8 +1253,13 @@ bf_substitute(Var arglist, Byte next, void *vdata, Objid progr)
 		    p = make_error_pack(E_INVARG);
 		    goto oops;
 		}
-		while (start <= end)
-		    stream_add_char(s, subject[start++]);
+		if (start <= end) {
+		    /* the positions count characters */
+		    int from = str_offset(subs.v.list[4].v.str, start);
+		    int to = str_offset(subs.v.list[4].v.str, end + 1);
+
+		    stream_add_bytes(s, subject + from, to - from);
+		}
 	    }
 	}
 	ans.type = TYPE_STR;
@@ -1401,4 +1452,6 @@ register_list(void)
 		      TYPE_STR, TYPE_STR, TYPE_STR, TYPE_ANY);
     register_function("strtr", 3, 4, bf_strtr,
 		      TYPE_STR, TYPE_STR, TYPE_STR, TYPE_ANY);
+    register_function("chr", 1, -1, bf_chr, TYPE_ANY);
+    register_function("ord", 1, 1, bf_ord, TYPE_STR);
 }

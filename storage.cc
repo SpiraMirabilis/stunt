@@ -23,6 +23,7 @@
 #include "server.h"
 #include "storage.h"
 #include "structures.h"
+#include "utf8.h"
 #include "utils.h"
 
 static unsigned alloc_num[Sizeof_Memory_Type];
@@ -53,8 +54,10 @@ refcount_overhead(Memory_Type type)
     case M_TRAV:
 	return MAX(sizeof(int), sizeof(rbtrav *));
     case M_STRING:
-	/* the length in bytes, then the reference count (see `Str') */
-	return sizeof(int) * 2;
+	/* the lengths in characters and in bytes, then the reference
+	 * count (see `Str')
+	 */
+	return sizeof(int) * 3;
     case M_ANON:
 	return MAX(sizeof(int), sizeof(struct AnonObject *));
     default:
@@ -106,6 +109,74 @@ str_alloc(int len)
 
     r[len] = '\0';
     return r;
+}
+
+Str
+str_seal(char *buffer)
+{
+    int len = ((int *) buffer)[-2];
+    int chars;
+
+    if (utf8_validate(buffer, len, &chars))
+	return str_seal_valid(buffer, chars);
+
+    /* not UTF-8: every byte is the character with that code */
+    std::string text = utf8_from_latin1(buffer, len);
+    char *r = str_alloc(text.size());
+
+    memcpy(r, text.data(), text.size());
+    myfree(buffer, M_STRING);
+    return str_seal_valid(r, len);
+}
+
+/* Where the last index into a string that is not ASCII ended up.  Code
+ * that walks such a string by index asks for neighbouring characters, and
+ * continues from here instead of counting from the start each time.
+ */
+static struct {
+    const char *p;
+    int index, offset;
+} last_offset;
+
+int
+str_offset_slow(Str s, int n)
+{
+    int index = 0, offset = 0;
+    int chars = s.chars(), bytes = s.bytes();
+
+    if (n >= chars)
+	return bytes;
+    /* start from the nearest known place: the start, the end or the
+     * last answer
+     */
+    if (chars - n < n) {
+	index = chars;
+	offset = bytes;
+    }
+    if (last_offset.p == s.p
+	&& abs(n - last_offset.index) < abs(n - index)) {
+	index = last_offset.index;
+	offset = last_offset.offset;
+    }
+    if (n >= index)
+	offset += utf8_offset(s.p + offset, bytes - offset, n - index);
+    else
+	for (; index > n; index--)
+	    do
+		offset--;
+	    while (!utf8_is_start(s.p[offset]));
+    last_offset.p = s.p;
+    last_offset.index = n;
+    last_offset.offset = offset;
+    return offset;
+}
+
+void
+str_destroy(Str s)
+{
+    if (last_offset.p == s.p)
+	last_offset.p = 0;
+    myfree((void *) s.p, M_STRING);
 }
 
 Str

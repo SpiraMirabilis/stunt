@@ -1086,7 +1086,9 @@ FlatFileDatabase::write_db_file(DbWriter& w, const char *reason)
 			    std::string source = stored_source(o, vi);
 
 			    for (size_t k = 0; k + 1 < source.size(); k++)
-				if (source[k] == '\\') {
+				if (source[k] & 0x80)
+				    w.set_needs_unicode();
+				else if (source[k] == '\\') {
 				    if (source[k + 1] != '"'
 					&& source[k + 1] != '\\')
 					w.set_needs_unicode();

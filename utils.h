@@ -42,11 +42,18 @@ extern int mystrncasecmp(const char *, const char *, int);
  */
 extern int str_cmp(StrView, StrView);
 extern int str_casecmp(StrView, StrView);
+extern int str_casecmp(Str, Str);
 extern bool str_eq(StrView, StrView);
 extern bool str_caseeq(StrView, StrView);
 
 /* Does `s' start with `prefix'? */
 extern bool str_has_prefix(StrView s, StrView prefix, int case_matters);
+
+/* If `s' starts with `prefix', the number of bytes of `s' that the
+ * prefix covers (which, ignoring case, need not be the length of
+ * `prefix'); otherwise -1.
+ */
+extern int str_prefix_bytes(StrView s, StrView prefix, int case_matters);
 
 /* Does `word' match one of the space-separated names in `verb', each of
  * which may contain `*' as described for verb names?

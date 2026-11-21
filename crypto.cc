@@ -174,8 +174,8 @@ algo##_hash_bytes(const char *input, int length, int binary)			\
 {										\
     algo##_ctx context;								\
     unsigned char result[size];							\
-    char *hex = str_alloc(size * (binary ? 3 : 2));				\
-    Str answer = str_seal(hex);							\
+    int chars = size * (binary ? 3 : 2);					\
+    char *start = str_alloc(chars), *hex = start;	\
     algo##_init(&context);							\
     algo##_update(&context, length, (unsigned char *)input);			\
     algo##_digest(&context, size, result);					\
@@ -184,8 +184,7 @@ algo##_hash_bytes(const char *input, int length, int binary)			\
 	*hex++ = digits[result[i] >> 4];					\
 	*hex++ = digits[result[i] & 0xF];					\
     }										\
-    *hex = 0;									\
-    return answer;								\
+    return str_seal_valid(start, chars);				\
 }
 
 DEF_HASH(md5, 16)
@@ -204,8 +203,8 @@ algo##_bytes(const char *message, int message_length, const char *key, int key_l
 {													\
     algo##_ctx context;											\
     unsigned char result[size];										\
-    char *hex = str_alloc(size * (binary ? 3 : 2));							\
-    Str answer = str_seal(hex);										\
+    int chars = size * (binary ? 3 : 2);					\
+    char *start = str_alloc(chars), *hex = start;	\
     algo##_set_key(&context, key_length, (unsigned char *)key);						\
     algo##_update(&context, message_length, (unsigned char *)message);					\
     algo##_digest(&context, size, result);								\
@@ -214,8 +213,7 @@ algo##_bytes(const char *message, int message_length, const char *key, int key_l
 	*hex++ = digits[result[i] >> 4];								\
 	*hex++ = digits[result[i] & 0xF];								\
     }													\
-    *hex = 0;												\
-    return answer;											\
+    return str_seal_valid(start, chars);				\
 }
 
 DEF_HMAC(hmac_sha1, 20)

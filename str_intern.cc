@@ -233,8 +233,14 @@ str_intern(StrView s)
         return str_new(s);
     }
     
-    hash = str_hash(s);
-    
+    /* A hash of the bytes as they are: `s' is text from a file, which
+     * need not be valid UTF-8 yet, so the character-wise `str_hash()'
+     * cannot be used on it.
+     */
+    hash = 2166136261u;
+    for (int i = 0; i < s.len; i++)
+        hash = (hash ^ (unsigned char) s.p[i]) * 16777619u;
+
     e = find_interned_string(s, hash);
     
     if (e != NULL) {

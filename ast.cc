@@ -25,6 +25,7 @@
 #include "structures.h"
 #include "sym_table.h"
 #include "storage.h"
+#include "utf8.h"
 #include "utils.h"
 
 struct entry {
@@ -95,10 +96,24 @@ deallocate(void *ptr)
 char *
 alloc_string(const char *buffer, int length)
 {
+    /* The pool owns the buffer, so it cannot be replaced later: make
+     * the text valid here and seal it, for `str_sealed()'.
+     */
+    std::string converted;
+    int chars;
+
+    if (!utf8_validate(buffer, length, &chars)) {
+	converted = utf8_from_latin1(buffer, length);
+	chars = length;
+	buffer = converted.data();
+	length = converted.size();
+    }
+
     char *string = (char *)allocate(length + 1, M_STRING);
 
     memcpy(string, buffer, length);
     string[length] = '\0';
+    str_seal_valid(string, chars);
     return string;
 }
 

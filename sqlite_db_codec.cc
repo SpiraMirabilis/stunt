@@ -255,6 +255,16 @@ SqliteDatabase::check_schema(bool *old_format)
 	return false;
     }
 
+    /* A database from before strings were UTF-8 may hold other bytes.
+     * Strings are converted as they are loaded, but then what is in
+     * memory no longer matches what is stored; for property names that
+     * is fatal, because stored values are found by name.  So such a
+     * database is loaded whole and rewritten once, like the other old
+     * formats, and from then on everything stored is UTF-8.
+     */
+    if (meta_int("db_version", -1) < DBV_Unicode)
+	*old_format = true;
+
     return true;
 }
 

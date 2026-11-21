@@ -69,7 +69,8 @@ CXXSRCS = ast.cc base64.cc code_gen.cc collection.cc crypto.cc \
 	net_proto.cc numbers.cc objects.cc parse_cmd.cc pattern.cc \
 	program.cc property.cc quota.cc server.cc sqlite_db.cc \
 	sqlite_db_codec.cc storage.cc streams.cc str_intern.cc \
-	sym_table.cc system.cc tasks.cc timers.cc unparse.cc utils.cc \
+	sym_table.cc system.cc tasks.cc timers.cc unparse.cc utf8.cc \
+	utils.cc \
 	verbs.cc version.cc moosql.cc
 
 OPT_NET_SRCS = net_single.cc net_multi.cc net_mp_selct.cc \
@@ -90,7 +91,8 @@ HDRS = ast.h base64.h bf_register.h code_gen.h collection.h crypto.h \
 	numbers.h opcode.h options.h parse_cmd.h parser.h pattern.h preps.h \
 	program.h quota.h random.h regexpr.h server.h sqlite_db.h storage.h \
 	streams.h structures.h str_intern.h sym_table.h tasks.h \
-	timers.h tokens.h unparse.h utils.h verbs.h version.h \
+	timers.h tokens.h unicode_fold.h unparse.h utf8.h utils.h verbs.h \
+	version.h \
 	yajl/yajl_alloc.h yajl/yajl_buf.h yajl/yajl_bytestack.h \
 	yajl/yajl_common.h yajl/yajl_encode.h yajl/yajl_gen.h \
 	yajl/yajl_lex.h yajl/yajl_parse.h yajl/yajl_parser.h \
@@ -376,7 +378,7 @@ sosemanuk.o: sosemanuk.c sosemanuk.h
 linenoise.o: linenoise.c linenoise.h
 ast.o: ast.cc my-string.h config.h ast.h parser.h program.h structures.h \
  my-stdio.h storage.h options.h version.h sym_table.h list.h streams.h \
- log.h utils.h execute.h database.h preps.h opcode.h parse_cmd.h
+ log.h utf8.h utils.h execute.h database.h preps.h opcode.h parse_cmd.h
 base64.o: base64.cc base64.h functions.h my-stdio.h config.h execute.h \
  database.h preps.h program.h structures.h storage.h my-string.h \
  options.h version.h opcode.h parse_cmd.h log.h utils.h streams.h \
@@ -415,7 +417,7 @@ flatfile_db_objects.o: flatfile_db_objects.cc my-string.h config.h dbio.h \
 flatfile_db_json.o: flatfile_db_json.cc my-ctype.h config.h my-stdio.h \
  my-stdlib.h my-string.h dbio.h program.h structures.h storage.h \
  options.h version.h streams.h flatfile_db.h database.h preps.h list.h \
- log.h map.h numbers.h sosemanuk.h str_intern.h unparse.h utils.h \
+ log.h map.h numbers.h sosemanuk.h str_intern.h unparse.h utf8.h utils.h \
  execute.h opcode.h parse_cmd.h
 flatfile_db_properties.o: flatfile_db_properties.cc collection.h \
  structures.h my-stdio.h config.h storage.h my-string.h options.h \
@@ -480,7 +482,7 @@ keywords.o: keywords.cc my-string.h config.h keywords.h structures.h \
 list.o: list.cc my-ctype.h config.h my-string.h bf_register.h \
  collection.h structures.h my-stdio.h storage.h options.h functions.h \
  execute.h database.h preps.h program.h version.h opcode.h parse_cmd.h \
- list.h streams.h log.h map.h pattern.h unparse.h utils.h server.h \
+ list.h streams.h log.h map.h pattern.h unparse.h utf8.h utils.h server.h \
  network.h
 log.o: log.cc my-stdarg.h config.h my-stdio.h my-string.h my-time.h \
  my-unistd.h bf_register.h functions.h execute.h database.h preps.h \
@@ -523,7 +525,7 @@ parse_cmd.o: parse_cmd.cc my-ctype.h config.h my-stdio.h my-stdlib.h \
  storage.h options.h version.h list.h streams.h match.h parse_cmd.h \
  utils.h execute.h opcode.h
 pattern.o: pattern.cc my-ctype.h config.h my-stdlib.h my-string.h \
- pattern.h storage.h options.h streams.h regexpr.h
+ pattern.h storage.h options.h streams.h utf8.h regexpr.h
 program.o: program.cc ast.h config.h parser.h program.h structures.h \
  my-stdio.h storage.h my-string.h options.h version.h sym_table.h list.h \
  streams.h server.h network.h database.h preps.h utils.h execute.h \
@@ -541,17 +543,19 @@ server.o: server.cc my-types.h config.h my-signal.h my-stdarg.h \
  functions.h garbage.h list.h log.h nettle/sha2.h nettle/nettle-types.h \
  network.h server.h numbers.h sosemanuk.h parser.h quota.h random.h \
  tasks.h timers.h my-time.h unparse.h utils.h linenoise.h
-sqlite_db.o: sqlite_db.cc my-stdio.h config.h my-string.h dbio.h \
- program.h structures.h storage.h options.h version.h streams.h log.h \
- sqlite_db.h flatfile_db.h database.h preps.h str_intern.h
+sqlite_db.o: sqlite_db.cc my-stdio.h config.h my-stdlib.h my-string.h \
+ dbio.h program.h structures.h storage.h options.h version.h streams.h \
+ list.h log.h map.h server.h network.h database.h preps.h sqlite_db.h \
+ flatfile_db.h str_intern.h utils.h execute.h opcode.h parse_cmd.h
 sqlite_db_codec.o: sqlite_db_codec.cc my-string.h config.h dbio.h \
  my-stdio.h program.h structures.h storage.h options.h version.h \
- streams.h list.h log.h map.h numbers.h sosemanuk.h sqlite_db.h \
- flatfile_db.h database.h preps.h str_intern.h utils.h execute.h opcode.h \
- parse_cmd.h
+ streams.h list.h log.h map.h numbers.h sosemanuk.h server.h network.h \
+ database.h preps.h sqlite_db.h flatfile_db.h str_intern.h utils.h \
+ execute.h opcode.h parse_cmd.h
 storage.o: storage.cc my-stdlib.h config.h list.h structures.h my-stdio.h \
  storage.h my-string.h options.h streams.h server.h network.h database.h \
- preps.h program.h version.h utils.h execute.h opcode.h parse_cmd.h
+ preps.h program.h version.h utf8.h utils.h execute.h opcode.h \
+ parse_cmd.h
 streams.o: streams.cc my-stdarg.h config.h my-string.h my-stdio.h log.h \
  structures.h storage.h options.h streams.h
 str_intern.o: str_intern.cc my-stdlib.h config.h log.h my-stdio.h \
@@ -575,10 +579,11 @@ unparse.o: unparse.cc my-ctype.h config.h my-stdio.h ast.h parser.h \
  program.h structures.h storage.h my-string.h options.h version.h \
  sym_table.h decompile.h functions.h execute.h database.h preps.h \
  opcode.h parse_cmd.h keywords.h list.h streams.h log.h unparse.h utils.h
+utf8.o: utf8.cc utf8.h unicode_fold.h
 utils.o: utils.cc my-ctype.h config.h my-stdio.h my-string.h database.h \
  preps.h program.h structures.h storage.h options.h version.h dbio.h \
  streams.h garbage.h list.h log.h map.h match.h numbers.h sosemanuk.h \
- quota.h server.h network.h utils.h execute.h opcode.h parse_cmd.h
+ quota.h server.h network.h utf8.h utils.h execute.h opcode.h parse_cmd.h
 verbs.o: verbs.cc my-string.h config.h database.h preps.h program.h \
  structures.h my-stdio.h storage.h options.h version.h execute.h opcode.h \
  parse_cmd.h functions.h list.h streams.h log.h match.h parser.h server.h \

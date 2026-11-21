@@ -121,8 +121,13 @@ extern void *mymalloc(unsigned size, Memory_Type type);
 extern void *myrealloc(void *where, unsigned size, Memory_Type type);
 
 /* A MOO string: a handle on reference-counted, immutable character data
- * allocated with `M_STRING'.  The data is preceded by a header holding
- * its length in bytes and the reference count, and followed by a NUL.
+ * allocated with `M_STRING'.  The data is valid UTF-8 (see utf8.h).  It
+ * is preceded by a header holding its length in characters, its length
+ * in bytes and the reference count, and followed by a NUL.
+ *
+ * MOO code sees characters: `length()' is `chars()', and an index is
+ * turned into a byte offset with `str_offset()'.  When `chars()' equals
+ * `bytes()' the string is ASCII and the two are the same.
  *
  * `Str' is a plain value, like `Var': copying the handle does not take a
  * reference.  Use `str_ref()' and `free_str()'.  It never converts
@@ -140,6 +145,12 @@ struct Str {
 
     /* The length in bytes. */
     int bytes() const { return ((const int *) p)[-2]; }
+
+    /* The length in characters. */
+    int chars() const { return ((const int *) p)[-3]; }
+
+    /* Is every character one byte? */
+    bool is_ascii() const { return chars() == bytes(); }
 
     /* The string as C text, cut at the first NUL if it contains one.
      * For log lines and messages only; anything that acts on the text
@@ -200,14 +211,43 @@ str_new(StrView v)
  * buffer for `len' bytes, already NUL-terminated at `[len]'.  Fill it,
  * then turn it into a string with `str_seal()'.  The buffer must not be
  * written to afterwards.
+ *
+ * `str_seal()' is where every string gets checked: bytes that are not
+ * valid UTF-8 are taken as Latin-1 and converted (so the string may end
+ * up in a different buffer).  Code that knows it wrote valid UTF-8 and
+ * how many characters uses `str_seal_valid()' and skips the check.
  */
 extern char *str_alloc(int len);
+extern Str str_seal(char *buffer);
 static inline Str
-str_seal(char *buffer)
+str_seal_valid(char *buffer, int chars)
+{
+    Str s;
+    s.p = buffer;
+    ((int *) buffer)[-3] = chars;
+    return s;
+}
+
+/* The string in a buffer that `str_seal()' or `str_seal_valid()' was
+ * already applied to.
+ */
+static inline Str
+str_sealed(char *buffer)
 {
     Str s;
     s.p = buffer;
     return s;
+}
+
+/* The byte offset of character number `n', counting from 0, for `n' from
+ * 0 to `chars()'.  Stepping through a string by index, in either
+ * direction, takes constant time per step.
+ */
+extern int str_offset_slow(Str s, int n);
+static inline int
+str_offset(Str s, int n)
+{
+    return s.is_ascii() ? n : str_offset_slow(s, n);
 }
 
 static inline Str
@@ -217,11 +257,12 @@ str_ref(Str s)
     return s;
 }
 
+extern void str_destroy(Str s);
 static inline void
 free_str(Str s)
 {
     if (delref(s.p) == 0)
-	myfree((void *) s.p, M_STRING);
+	str_destroy(s);
 }
 
 #endif				/* Storage_h */

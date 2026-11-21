@@ -23,6 +23,7 @@
 #include "pattern.h"
 #include "storage.h"
 #include "streams.h"
+#include "utf8.h"
 
 extern "C" {
 #include "regexpr.h"
@@ -113,10 +114,54 @@ translate_pattern(StrView pattern, int *tpatlen)
 
 #define MOO_SYNTAX	(RE_CONTEXT_INDEP_OPS)
 
+/* Case is ignored like this: the regular expression code folds ASCII
+ * letters itself, in the pattern and in the text, through the `casefold'
+ * table.  For other characters, the pattern is folded here before it is
+ * compiled, and `match_pattern()' searches a folded copy of the text.
+ * Folding never changes the number of characters, so positions counted in
+ * characters are the same in the copy.
+ */
+static std::string
+fold_pattern(StrView pattern)
+{
+    std::string out;
+    int i = 0, n;
+
+    while (i < pattern.len) {
+	unsigned char c = pattern.p[i];
+
+	if (c < 0x80) {
+	    /* ASCII is left alone; a letter after `%' is an operator */
+	    out.push_back(c);
+	    i++;
+	} else {
+	    char buf[4];
+	    unsigned cp = unicode_fold(utf8_decode(pattern.p + i, &n));
+
+	    out.append(buf, utf8_encode(cp, buf));
+	    i += n;
+	}
+    }
+    return out;
+}
+
+static bool
+is_ascii(StrView s)
+{
+    return utf8_ascii_prefix(s.p, s.len) == s.len;
+}
+
 Pattern
 new_pattern(StrView pattern, int case_matters)
 {
     int tpatlen = -1;
+    std::string folded;
+
+    if (!case_matters && !is_ascii(pattern)) {
+	folded = fold_pattern(pattern);
+	pattern = folded;
+    }
+
     const char *tpattern = translate_pattern(pattern, &tpatlen);
     regexp_t buf = (regexp_t)mymalloc(sizeof(*buf), M_PATTERN);
     Pattern p;
@@ -148,9 +193,17 @@ match_pattern(Pattern p, StrView string, Match_Indices * indices,
 	      int is_reverse)
 {
     regexp_t buf = (regexp_t)p.ptr;
-    int len = string.len;
+    bool ascii = is_ascii(string);
+    std::string folded;
     int i;
     struct re_registers regs;
+
+    if (!ascii && buf->translate) {
+	folded = utf8_fold(string.p, string.len);
+	string = folded;
+    }
+
+    int len = string.len;
 
     switch (re_search(buf, (char *) string.p, len,
 		      is_reverse ? len : 0,
@@ -158,7 +211,14 @@ match_pattern(Pattern p, StrView string, Match_Indices * indices,
 		      &regs)) {
     default:
 	for (i = 0; i < 10; i++) {
-	    /* Convert from 0-based open interval to 1-based closed one. */
+	    /* Convert from 0-based open interval, in bytes, to a 1-based
+	     * closed one, in characters.  A group that took no part in
+	     * the match is {0, -1}.
+	     */
+	    if (!ascii && regs.start[i] >= 0) {
+		regs.start[i] = utf8_count(string.p, regs.start[i]);
+		regs.end[i] = utf8_count(string.p, regs.end[i]);
+	    }
 	    indices[i].start = regs.start[i] + 1;
 	    indices[i].end = regs.end[i];
 	}

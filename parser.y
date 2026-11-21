@@ -369,7 +369,7 @@ expr:
 	| tSTRING
 		{
 		    $$ = alloc_var(TYPE_STR);
-		    $$->e.var.v.str = str_seal($1);
+		    $$->e.var.v.str = str_sealed($1);
 		}
 	| tOBJECT
 		{
@@ -392,14 +392,14 @@ expr:
 		    Expr *obj = alloc_var(TYPE_OBJ);
 		    Expr *prop = alloc_var(TYPE_STR);
 		    obj->e.var.v.obj = 0;
-		    prop->e.var.v.str = str_seal($2);
+		    prop->e.var.v.str = str_sealed($2);
 		    $$ = alloc_binary(EXPR_PROP, obj, prop);
 		}
 	| expr '.' tID
 		{
 		    /* Treat foo.bar like foo.("bar") for simplicity */
 		    Expr *prop = alloc_var(TYPE_STR);
-		    prop->e.var.v.str = str_seal($3);
+		    prop->e.var.v.str = str_sealed($3);
 		    $$ = alloc_binary(EXPR_PROP, $1, prop);
 		}
 	| expr '.' '(' expr ')'
@@ -410,7 +410,7 @@ expr:
 		{
 		    /* treat foo:bar(args) like foo:("bar")(args) */
 		    Expr *verb = alloc_var(TYPE_STR);
-		    verb->e.var.v.str = str_seal($3);
+		    verb->e.var.v.str = str_sealed($3);
 		    $$ = alloc_verb($1, verb, $5);
 		}
 	| '$' tID '(' arglist ')'
@@ -419,7 +419,7 @@ expr:
 		    Expr *obj = alloc_var(TYPE_OBJ);
 		    Expr *verb = alloc_var(TYPE_STR);
 		    obj->e.var.v.obj = 0;
-		    verb->e.var.v.str = str_seal($2);
+		    verb->e.var.v.str = str_sealed($2);
 		    $$ = alloc_verb(obj, verb, $4);
 		}
 	| expr ':' '(' expr ')' '(' arglist ')'
@@ -491,7 +491,7 @@ expr:
 			Expr           *fname = alloc_var(TYPE_STR);
 			Arg_List       *a = alloc_arg_list(ARG_NORMAL, fname);
 
-			fname->e.var.v.str = str_seal($1);
+			fname->e.var.v.str = str_sealed($1);
 			a->next = $3;
 			warning("Unknown built-in function: ", $1);
 			$$->e.call.func = number_func_by_name("call_function");

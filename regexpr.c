@@ -63,8 +63,25 @@ enum regexp_compiled_ops {	/* opcodes for compiled regexp */
     Cemacs_at_dot,		/* emacs only: matches at dot */
 #endif				/* emacs */
     Csyntaxspec,		/* matches syntax code (1 byte follows) */
-    Cnotsyntaxspec		/* matches if syntax code does not match (1 byte foll) */
+    Cnotsyntaxspec,		/* matches if syntax code does not match (1 byte foll) */
+    Cuset			/* set of characters given by their codes, for sets
+				   with members outside ASCII.  Followed by a byte
+				   that is 1 if the set is complemented, the number
+				   of ranges (lsb,msb) and for each range its first
+				   and last character code, three bytes each, lsb
+				   first. */
 };
+
+/* Text is UTF-8 (added for LambdaMOO).  An operator that matches one
+   character matches all the bytes of that character: `.', sets and syntax
+   classes step over the continuation bytes of what they matched, a literal
+   character outside ASCII is compiled as its bytes in a row and treated as
+   one operand, and a search never starts in the middle of a character.
+   Bytes outside ASCII count as word constituents. */
+#define UTF8_IS_CONT(c) (((unsigned char) (c) & 0xC0) == 0x80)
+/* The size of a Cuset operation, given the address of its opcode. */
+#define UTF8_USET_SIZE(p) \
+  (4 + 6 * ((unsigned char) (p)[2] | ((unsigned char) (p)[3] << 8)))
 
 enum regexp_syntax_op {		/* syntax codes for plain and quoted characters */
     Rend,			/* special code for end of regexp */
@@ -154,6 +171,8 @@ re_compile_initialize()
 	for (a = 'A'; a <= 'Z'; a++)
 	    re_syntax_table[a] = Sword;
 	for (a = '0'; a <= '9'; a++)
+	    re_syntax_table[a] = Sword;
+	for (a = 0x80; a <= 0xFF; a++)
 	    re_syntax_table[a] = Sword;
     }
 #endif				/* !emacs && !SYNTAX_TABLE */
@@ -449,6 +468,14 @@ re_compile_pattern(regex, size, bufp)
 	    ALLOC(2);
 	    STORE(opcode);
 	    STORE(ch);
+	    if (opcode == Cexact && ch >= 0xC0)
+		/* the rest of the character belongs to the same operand */
+		while (pos < size && UTF8_IS_CONT(regex[pos])) {
+		    ALLOC(2);
+		    STORE(Cexact);
+		    STORE(regex[pos]);
+		    pos++;
+		}
 	    break;
 	case Ranychar:
 	    opcode = Canychar;
@@ -584,6 +611,85 @@ re_compile_pattern(regex, size, bufp)
 	case Ropenset:
 	    {
 		int complement, prev, offset, range, firstchar;
+
+		/* A set with a member outside ASCII is compiled as ranges
+		   of character codes. */
+		for (a = pos; a < size; a++)
+		    if (regex[a] == '\135' && a > pos
+			&& !(a == pos + 1 && regex[pos] == '\136'))
+			break;
+		    else if ((unsigned char) regex[a] >= 0x80)
+			break;
+		if (a < size && (unsigned char) regex[a] >= 0x80
+		    && !regexp_ansi_sequences) {
+		    int count = 0, count_offset;
+		    long cp, lo = -1;
+
+#define USET_RANGE(first, last)					\
+  MACRO_BEGIN							\
+    STORE((first) & 0xff);					\
+    STORE(((first) >> 8) & 0xff);				\
+    STORE(((first) >> 16) & 0xff);				\
+    STORE((last) & 0xff);					\
+    STORE(((last) >> 8) & 0xff);				\
+    STORE(((last) >> 16) & 0xff);				\
+    count++;							\
+  MACRO_END
+#define USET_NEXT(var)						\
+  MACRO_BEGIN							\
+    NEXTCHAR(ch);						\
+    if (ch < 0x80) {						\
+      if (translate)						\
+	ch = translate[(unsigned char) ch];			\
+      (var) = ch;						\
+    } else {							\
+      (var) = ch >= 0xF0 ? (ch & 0x07) : ch >= 0xE0 ? (ch & 0x0F) : (ch & 0x1F); \
+      while (pos < size && UTF8_IS_CONT(regex[pos]))		\
+	(var) = ((var) << 6) | (regex[pos++] & 0x3F);		\
+    }								\
+  MACRO_END
+
+		    SET_LEVEL_START;
+		    /* at most one range for each byte left in the regexp */
+		    ALLOC(4 + 6 * (size - pos + 1));
+		    STORE(Cuset);
+		    USET_NEXT(cp);
+		    if (cp == '\136') {
+			complement = 1;
+			USET_NEXT(cp);
+		    } else
+			complement = 0;
+		    STORE(complement);
+		    count_offset = pattern_offset;
+		    STORE(0);
+		    STORE(0);
+		    range = 0;
+		    firstchar = 1;
+		    while (cp != '\135' || firstchar) {
+			firstchar = 0;
+			if (range) {
+			    USET_RANGE(lo, cp);
+			    lo = -1;
+			    range = 0;
+			} else if (lo != -1 && cp == '-')
+			    range = 1;
+			else {
+			    if (lo != -1)
+				USET_RANGE(lo, lo);
+			    lo = cp;
+			}
+			USET_NEXT(cp);
+		    }
+		    if (lo != -1)
+			USET_RANGE(lo, lo);
+		    if (range)
+			USET_RANGE('-', '-');
+		    pattern[count_offset] = count & 0xff;
+		    pattern[count_offset + 1] = (count >> 8) & 0xff;
+#undef USET_RANGE
+#undef USET_NEXT
+		    break;
+		}
 
 		SET_LEVEL_START;
 		ALLOC(1 + 256 / 8);
@@ -789,6 +895,11 @@ re_compile_fastmap_aux(code, pos, visited, can_be_null, fastmap)
 	case Cexact:
 	    fastmap[(unsigned char) code[pos]] = 1;
 	    return;
+	case Cuset:
+	    /* not worth working out: say it can start with anything */
+	    for (a = 0; a < 256; a++)
+		fastmap[a] = 1;
+	    return;
 	case Canychar:
 	    for (a = 0; a < 256; a++)
 		if (a != '\n')
@@ -915,6 +1026,14 @@ re_match_2(bufp, string1, size1, string2, size2, pos, regs, mstop)
       (var) = (unsigned char)translate[(var)];	\
   MACRO_END
 
+/* After matching the first byte of a character: step over the rest. */
+#define SKIP_REST_OF_CHAR(first)			\
+  MACRO_BEGIN						\
+    if ((first) >= 0xC0)				\
+      while (text != partend && UTF8_IS_CONT(*text))	\
+	text++;						\
+  MACRO_END
+
     assert(pos >= 0 && size1 >= 0 && size2 >= 0 && mstop >= 0);
     assert(mstop <= size1 + size2);
     assert(pos <= mstop);
@@ -1017,9 +1136,38 @@ re_match_2(bufp, string1, size1, string2, size2, pos, regs, mstop)
 	    NEXTCHAR(ch);
 	    if (code[ch / 8] & (1 << (ch & 7))) {
 		code += 256 / 8;
+		SKIP_REST_OF_CHAR(ch);
 		break;
 	    }
 	    goto fail;
+	case Cuset:
+	    {
+		long cp;
+		int hit = 0;
+
+		NEXTCHAR(ch);
+		cp = ch;
+		if (ch >= 0xC0) {
+		    cp = ch >= 0xF0 ? (ch & 0x07) : ch >= 0xE0 ? (ch & 0x0F) : (ch & 0x1F);
+		    while (text != partend && UTF8_IS_CONT(*text))
+			cp = (cp << 6) | (*text++ & 0x3F);
+		}
+		b = UTF8_USET_SIZE(code - 1) - 1;
+		for (a = 3; a < b; a += 6) {
+		    unsigned char *r = (unsigned char *) code + a;
+
+		    if (cp >= (long) (r[0] | (r[1] << 8) | (r[2] << 16))
+			&& cp <= (long) (r[3] | (r[4] << 8) | (r[5] << 16))) {
+			hit = 1;
+			break;
+		    }
+		}
+		if (hit == !*code) {
+		    code += b;
+		    break;
+		}
+		goto fail;
+	    }
 	case Cexact:
 	    NEXTCHAR(ch);
 	    if (ch != (unsigned char) *code++)
@@ -1029,6 +1177,7 @@ re_match_2(bufp, string1, size1, string2, size2, pos, regs, mstop)
 	    NEXTCHAR(ch);
 	    if (ch == '\n')
 		goto fail;
+	    SKIP_REST_OF_CHAR(ch);
 	    break;
 	case Cstart_memory:
 	    reg = *code++;
@@ -1157,6 +1306,9 @@ re_match_2(bufp, string1, size1, string2, size2, pos, regs, mstop)
 			break;
 		    case Cset:
 			p1 += 256 / 8;
+			break;
+		    case Cuset:
+			p1 += UTF8_USET_SIZE(p1 - 1) - 1;
 			break;
 		    case Cexact:
 		    case Cstart_memory:
@@ -1295,11 +1447,14 @@ re_match_2(bufp, string1, size1, string2, size2, pos, regs, mstop)
 	    NEXTCHAR(ch);
 	    if (SYNTAX(ch) != *code++)
 		goto fail;
+	    SKIP_REST_OF_CHAR(ch);
 	    break;
 	case Cnotsyntaxspec:
 	    NEXTCHAR(ch);
-	    if (SYNTAX(ch) != *code++)
+	    if (SYNTAX(ch) != *code++) {
+		SKIP_REST_OF_CHAR(ch);
 		break;
+	    }
 	    goto fail;
 #ifdef emacs
 	case Cemacs_at_dot:
@@ -1339,6 +1494,7 @@ re_match_2(bufp, string1, size1, string2, size2, pos, regs, mstop)
 
 #undef PREFETCH
 #undef NEXTCHAR
+#undef SKIP_REST_OF_CHAR
 #undef PUSH_FAILURE
 
 int
@@ -1443,6 +1599,10 @@ re_search_2(bufp, string1, size1, string2, size2, pos, range, regs,
 		continue;
 	}
 	assert(pos >= 0 && pos <= size1 + size2);
+	/* a match cannot start in the middle of a character */
+	if (pos < size1 ? UTF8_IS_CONT(string1[pos]) :
+	    pos < size1 + size2 ? UTF8_IS_CONT(string2[pos - size1]) : 0)
+	    continue;
 	ret = re_match_2(bufp, string1, size1, string2, size2, pos, regs, mstop);
 	if (ret >= 0)
 	    return pos;

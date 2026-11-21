@@ -1061,13 +1061,13 @@ do {								\
 		} else if ((list.type == TYPE_LIST
 		       && (index.v.num < 1 || index.v.num > list.v.list[0].v.num /* size */))
 			|| (list.type == TYPE_STR
-		       && (index.v.num < 1 || index.v.num > (int) list.v.str.bytes()))) {
+		       && (index.v.num < 1 || index.v.num > list.v.str.chars()))) {
 		    free_var(value);
 		    free_var(index);
 		    free_var(list);
 		    PUSH_ERROR(E_RANGE);
 		} else if (list.type == TYPE_STR
-			   && value.v.str.bytes() != 1) {
+			   && value.v.str.chars() != 1) {
 		    free_var(value);
 		    free_var(index);
 		    free_var(list);
@@ -1089,15 +1089,8 @@ do {								\
 			PUSH_ERROR_UNLESS_QUOTA(E_QUOTA);
 		    }
 		} else {	/* TYPE_STR */
-		    int len = list.v.str.bytes();
-		    char *tmp_str = str_alloc(len);
-
-		    memcpy(tmp_str, list.v.str.data(), len);
-		    free_str(list.v.str);
-		    tmp_str[index.v.num - 1] = value.v.str.data()[0];
-		    list.v.str = str_seal(tmp_str);
-		    free_var(value);
-		    PUSH(list);
+		    /* replace one character by one character */
+		    PUSH(strrangeset(list, index.v.num, index.v.num, value));
 		}
 	    }
 	    break;
@@ -1301,7 +1294,7 @@ do {								\
 			memcpy(str, lhs.v.str.data(), llen);
 			memcpy(str + llen, rhs.v.str.data(), flen - llen);
 			ans.type = TYPE_STR;
-			ans.v.str = str_seal(str);
+			ans.v.str = str_seal_valid(str, lhs.v.str.chars() + rhs.v.str.chars());
 		    }
 		} else {
 		    ans.type = TYPE_ERR;
@@ -1404,7 +1397,7 @@ do {								\
 		    }
 		} else {	/* list.type == TYPE_STR */
 		    if (index.v.num <= 0
-			|| index.v.num > (int) list.v.str.bytes()) {
+			|| index.v.num > list.v.str.chars()) {
 			free_var(index);
 			free_var(list);
 			PUSH_ERROR(E_RANGE);
@@ -1524,7 +1517,7 @@ do {								\
 			free_var(iterfrom);
 		    }
 		} else {
-		    int len = (base.type == TYPE_STR ? base.v.str.bytes()
+		    int len = (base.type == TYPE_STR ? base.v.str.chars()
 			       : base.v.list[0].v.num);
 		    if (from.v.num <= to.v.num
 			&& (from.v.num <= 0 || from.v.num > len
@@ -1997,7 +1990,7 @@ do {								\
 			    }
 			} else {	/* TYPE_STR */
 			    Var res;
-			    if (from.v.num > base.v.str.bytes() + 1 || to.v.num < 0) {
+			    if (from.v.num > base.v.str.chars() + 1 || to.v.num < 0) {
 				free_var(to);
 				free_var(from);
 				free_var(base);
@@ -2049,7 +2042,7 @@ do {								\
 			item = RUN_ACTIV.base_rt_stack[i];
 			if (item.type == TYPE_STR) {
 			    v.type = TYPE_INT;
-			    v.v.num = item.v.str.bytes();
+			    v.v.num = item.v.str.chars();
 			    PUSH(v);
 			} else if (item.type == TYPE_LIST) {
 			    v.type = TYPE_INT;
@@ -2277,7 +2270,7 @@ do {								\
 			    JUMP(lab);
 			} else if (BASE.type == TYPE_STR || BASE.type == TYPE_LIST) {
 			    int len = (BASE.type == TYPE_STR
-				       ? BASE.v.str.bytes()
+				       ? BASE.v.str.chars()
 				       : BASE.v.list[0].v.num);
 			    if (ITER.type == TYPE_NONE) {
 				free_var(ITER);
@@ -2339,7 +2332,7 @@ do {								\
 			    JUMP(lab);
 			} else if (BASE.type == TYPE_STR || BASE.type == TYPE_LIST) {
 			    int len = (BASE.type == TYPE_STR
-				       ? BASE.v.str.bytes()
+				       ? BASE.v.str.chars()
 				       : BASE.v.list[0].v.num);
 			    if (ITER.type == TYPE_NONE) {
 				free_var(ITER);

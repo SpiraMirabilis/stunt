@@ -16,6 +16,7 @@
  *****************************************************************************/
 
 #include <assert.h>
+#include <unordered_map>
 
 #include "my-ctype.h"
 #include "my-stdio.h"
@@ -35,6 +36,7 @@
 #include "storage.h"
 #include "streams.h"
 #include "structures.h"
+#include "utf8.h"
 #include "utils.h"
 
 static const char ascii[] =
@@ -104,10 +106,52 @@ mystrncasecmp(const char *ss, const char *tt, int n)
 int
 str_cmp(StrView a, StrView b)
 {
+    /* UTF-8 sorts by bytes the way its characters sort by code */
     int n = a.len < b.len ? a.len : b.len;
     int r = n ? memcmp(a.p, b.p, n) : 0;
 
     return r ? r : a.len - b.len;
+}
+
+/* The case-folded character at `p'; `*len' receives its length in bytes. */
+static inline unsigned
+folded_char(const unsigned char *p, int *len)
+{
+    if (*p < 0x80) {
+	*len = 1;
+	return cmap[*p];
+    }
+    return unicode_fold(utf8_decode((const char *) p, len));
+}
+
+/* The rest of `str_casecmp()': the strings are equal, ignoring case, up
+ * to byte `i', where one of them has a character outside ASCII.
+ */
+static int __attribute__((noinline))
+casecmp_folded(StrView a, StrView b, int i)
+{
+    const unsigned char *s = (const unsigned char *) a.p;
+    const unsigned char *t = (const unsigned char *) b.p;
+    int j;
+
+    /* Compare from the start of that character.  The bytes before it are
+     * the same or ASCII, so it starts at the same place in both strings.
+     */
+    while (i > 0 && !utf8_is_start(s[i]))
+	i--;
+    j = i;
+    while (i < a.len && j < b.len) {
+	int m, k;
+	unsigned c = folded_char(s + i, &m);
+	unsigned d = folded_char(t + j, &k);
+
+	if (c != d)
+	    return c < d ? -1 : 1;
+	i += m;
+	j += k;
+    }
+    /* at most one of them has anything left */
+    return (a.len - i) - (b.len - j);
 }
 
 int
@@ -115,13 +159,48 @@ str_casecmp(StrView a, StrView b)
 {
     const unsigned char *s = (const unsigned char *) a.p;
     const unsigned char *t = (const unsigned char *) b.p;
-    int n = a.len < b.len ? a.len : b.len;
+    const unsigned char *end = s + (a.len < b.len ? a.len : b.len);
 
-    if (s != t)
-	for (int i = 0; i < n; i++)
-	    if (cmap[s[i]] != cmap[t[i]])
-		return cmap[s[i]] - cmap[t[i]];
+    for (; s < end; s++, t++) {
+	unsigned c = *s, d = *t;
+
+	if (c != d) {
+	    if ((c | d) >= 0x80)
+		return casecmp_folded(a, b, s - (const unsigned char *) a.p);
+	    if (cmap[c] != cmap[d])
+		return cmap[c] - cmap[d];
+	}
+    }
     return a.len - b.len;
+}
+
+static int __attribute__((noinline))
+casecmp_folded_strs(Str a, Str b, int i)
+{
+    return casecmp_folded(a, b, i);
+}
+
+/* The same for two strings.  This is what `==' and map keys use, and
+ * loading a database with large maps spends much of its time here, so it
+ * is written to stay small: nothing is kept across the loop but the two
+ * pointers.
+ */
+int
+str_casecmp(Str a, Str b)
+{
+    int n = a.bytes() < b.bytes() ? a.bytes() : b.bytes();
+
+    for (int i = 0; i < n; i++) {
+	unsigned char c = a.p[i], d = b.p[i];
+
+	if (c != d) {
+	    if ((c | d) & 0x80)
+		return casecmp_folded_strs(a, b, i);
+	    if (cmap[c] != cmap[d])
+		return cmap[c] - cmap[d];
+	}
+    }
+    return a.bytes() - b.bytes();
 }
 
 bool
@@ -133,16 +212,37 @@ str_eq(StrView a, StrView b)
 bool
 str_caseeq(StrView a, StrView b)
 {
-    return a.len == b.len && str_casecmp(a, b) == 0;
+    return str_casecmp(a, b) == 0;
+}
+
+int
+str_prefix_bytes(StrView s, StrView prefix, int case_matters)
+{
+    if (case_matters)
+	return (prefix.len <= s.len
+		&& memcmp(s.p, prefix.p, prefix.len) == 0) ? prefix.len : -1;
+
+    const unsigned char *t = (const unsigned char *) s.p;
+    const unsigned char *u = (const unsigned char *) prefix.p;
+    int i = 0, j = 0;
+
+    while (j < prefix.len) {
+	int m, n;
+
+	if (i >= s.len)
+	    return -1;
+	if (folded_char(t + i, &m) != folded_char(u + j, &n))
+	    return -1;
+	i += m;
+	j += n;
+    }
+    return i;
 }
 
 bool
 str_has_prefix(StrView s, StrView prefix, int case_matters)
 {
-    if (prefix.len > s.len)
-	return false;
-    s.len = prefix.len;
-    return case_matters ? str_eq(s, prefix) : str_caseeq(s, prefix);
+    return str_prefix_bytes(s, prefix, case_matters) >= 0;
 }
 
 int
@@ -164,14 +264,17 @@ verbcasecmp(StrView verb, StrView word)
 	w = wstart;
 	star = none;
 	while (1) {
+	    int m, n;
+
 	    while (v < vend && *v == '*') {
 		v++;
 		star = (v == vend || *v == ' ') ? end : inner;
 	    }
-	    if (v == vend || *v == ' ' || w == wend || cmap[*w] != cmap[*v])
+	    if (v == vend || *v == ' ' || w == wend
+		|| folded_char(w, &m) != folded_char(v, &n))
 		break;
-	    w++;
-	    v++;
+	    w += m;
+	    v += n;
 	}
 	if (w == wend ? (star != none || v == vend || *v == ' ')
 	    : (star == end))
@@ -187,10 +290,15 @@ verbcasecmp(StrView verb, StrView word)
 unsigned
 str_hash(StrView s)
 {
+    const unsigned char *p = (const unsigned char *) s.p;
     unsigned ans = 0;
+    int i = 0, n;
 
-    for (int i = 0; i < s.len; i++)
-	ans = (ans << 3) + (ans >> 28) + cmap[(unsigned char) s.p[i]];
+    /* strings that differ only in case must hash alike */
+    while (i < s.len) {
+	ans = (ans << 3) + (ans >> 28) + folded_char(p + i, &n);
+	i += n;
+    }
     return ans;
 }
 
@@ -537,76 +645,158 @@ stream_add_strsub(Stream *str, StrView source, StrView what, StrView with, int c
     const char *s = source.p, *end = source.p + source.len;
 
     while (s < end) {
-	if (str_has_prefix(StrView(s, end - s), what, case_counts)) {
+	int n = str_prefix_bytes(StrView(s, end - s), what, case_counts);
+
+	if (n >= 0 && what.len > 0) {
 	    stream_add_str(str, with);
-	    s += what.len;
-	} else
-	    stream_add_char(str, *s++);
+	    s += n;
+	} else {
+	    /* copy one whole character */
+	    n = utf8_char_bytes(*s);
+	    if (n > end - s)
+		n = end - s;
+	    stream_add_bytes(str, s, n);
+	    s += n;
+	}
     }
 }
 
 /* The result is in a stream that the next call reuses; take it with
  * `str_from_stream()'.
+ *
+ * Each character of `from' is replaced by the character at the same
+ * position in `to', or removed if `to' is shorter.  Without
+ * `case_counts', an ASCII letter in `from' stands for both of its cases,
+ * and an ASCII letter in `to' takes the case of the letter it replaces.
+ * Any other character in `from' stands for all characters that differ
+ * from it only in case, and they are all replaced by the same character.
  */
 Stream *
 strtr(StrView source, StrView from, StrView to, int case_counts)
 {
-    int i;
-    /* What each byte becomes, or -1 if it is deleted. */
-    int temp[256];
+    /* What each ASCII character becomes, or -1 if it is deleted. */
+    int ascii[128];
+    /* The same for other characters; when case does not count, keyed by
+     * the case-folded character.
+     */
+    std::unordered_map<unsigned, int> other;
     static Stream *str = 0;
+    int i, j, m, n;
 
     if (!str)
 	str = new_stream(100);
 
-    for (i = 0; i < 256; i++)
-	temp[i] = i;
+    for (i = 0; i < 128; i++)
+	ascii[i] = i;
 
-    for (i = 0; i < from.len; i++) {
-	unsigned char c = from.p[i];
-	if (!case_counts && c < 128 && isalpha(c)) {
-	    unsigned char t = i < to.len ? to.p[i] : 0;
-	    temp[toupper(c)] = i < to.len ? (t < 128 ? toupper(t) : t) : -1;
-	    temp[tolower(c)] = i < to.len ? (t < 128 ? tolower(t) : t) : -1;
+    for (i = j = 0; i < from.len; i += m) {
+	unsigned c = utf8_decode(from.p + i, &m);
+	int t = -1;
+
+	if (j < to.len) {
+	    t = utf8_decode(to.p + j, &n);
+	    j += n;
 	}
-	else {
-	    temp[c] = i < to.len ? (unsigned char) to.p[i] : -1;
+	if (case_counts) {
+	    if (c < 128)
+		ascii[c] = t;
+	    else
+		other[c] = t;
+	} else if (c < 128 && isalpha(c)) {
+	    int lower = (t >= 0 && t < 128) ? tolower(t) : t;
+
+	    ascii[toupper(c)] = (t >= 0 && t < 128) ? toupper(t) : t;
+	    ascii[tolower(c)] = lower;
+	    /* for the few other characters that fold to this letter */
+	    other[tolower(c)] = lower;
+	} else {
+	    unsigned f = unicode_fold(c);
+
+	    if (c < 128)
+		ascii[c] = t;
+	    else if (f < 128)
+		ascii[f] = ascii[toupper(f)] = t;
+	    other[f] = t;
 	}
     }
 
-    for (i = 0; i < source.len; i++) {
-	int c = temp[(unsigned char) source.p[i]];
-	if (c >= 0)
-	    stream_add_char(str, c);
+    for (i = 0; i < source.len; i += m) {
+	unsigned c = (unsigned char) source.p[i];
+	int t;
+
+	if (c < 128) {
+	    m = 1;
+	    t = ascii[c];
+	} else {
+	    c = utf8_decode(source.p + i, &m);
+	    t = c;
+	    if (!other.empty()) {
+		auto it = other.find(case_counts ? c : unicode_fold(c));
+
+		if (it != other.end())
+		    t = it->second;
+	    }
+	}
+	if (t >= 0) {
+	    char buf[4];
+
+	    stream_add_bytes(str, buf, utf8_encode(t, buf));
+	}
     }
 
     return str;
 }
 
+/* The byte offset of the first place in `source' where `what' occurs, or
+ * -1.
+ */
+static int
+find_first(StrView source, StrView what, int case_counts)
+{
+    int i = 0;
+
+    while (i <= source.len) {
+	if (str_prefix_bytes(StrView(source.p + i, source.len - i), what,
+			     case_counts) >= 0)
+	    return i;
+	if (i == source.len)
+	    break;
+	i += utf8_char_bytes(source.p[i]);
+    }
+    return -1;
+}
+
+static int
+find_last(StrView source, StrView what, int case_counts)
+{
+    int i = source.len;
+
+    while (1) {
+	if (str_prefix_bytes(StrView(source.p + i, source.len - i), what,
+			     case_counts) >= 0)
+	    return i;
+	if (i == 0)
+	    return -1;
+	do
+	    i--;
+	while (i > 0 && !utf8_is_start(source.p[i]));
+    }
+}
+
 int
 strindex(StrView source, StrView what, int case_counts)
 {
-    const char *s, *e;
+    int i = find_first(source, what, case_counts);
 
-    for (s = source.p, e = source.p + source.len - what.len; s <= e; s++) {
-	if (str_has_prefix(StrView(s, what.len), what, case_counts)) {
-	    return s - source.p + 1;
-	}
-    }
-    return 0;
+    return i < 0 ? 0 : utf8_count(source.p, i) + 1;
 }
 
 int
 strrindex(StrView source, StrView what, int case_counts)
 {
-    const char *s;
+    int i = find_last(source, what, case_counts);
 
-    for (s = source.p + source.len - what.len; s >= source.p; s--) {
-	if (str_has_prefix(StrView(s, what.len), what, case_counts)) {
-	    return s - source.p + 1;
-	}
-    }
-    return 0;
+    return i < 0 ? 0 : utf8_count(source.p, i) + 1;
 }
 
 Var

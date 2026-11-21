@@ -403,8 +403,11 @@ DbWriter::write_string(StrView s)
     while (p < end) {
 	const char *q = p;
 
-	while (q < end && *q != '\n' && *q != '\0')
+	while (q < end && *q != '\n' && *q != '\0') {
+	    if (*q & 0x80)	/* not ASCII: say how it is encoded */
+		_needs_unicode = true;
 	    q++;
+	}
 	if (q > p && fwrite(p, 1, q - p, _out) != (size_t) (q - p))
 	    throw dbio_failed();
 	if (q < end) {
@@ -483,7 +486,14 @@ DbWriter::write_var(Var v)
 static void
 receiver(void *data, const char *line)
 {
-    ((DbWriter *)data)->printf("%s\n", line);
+    DbWriter *w = (DbWriter *) data;
+
+    for (const char *p = line; *p; p++)
+	if (*p & 0x80) {	/* a string literal that is not ASCII */
+	    w->set_needs_unicode();
+	    break;
+	}
+    w->printf("%s\n", line);
 }
 
 void
