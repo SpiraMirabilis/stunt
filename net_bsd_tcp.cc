@@ -229,7 +229,9 @@ proto_open_connection(Var arglist, int *read_fd, int *write_fd,
 	     arglist.v.list[2].type != TYPE_INT)
 	return E_TYPE;
 
-    host_name = arglist.v.list[1].v.str.c_str();
+    host_name = str_c_text(arglist.v.list[1].v.str);
+    if (!host_name)
+	return E_INVARG;
     port = arglist.v.list[2].v.num;
 
     addr.sin_family = AF_INET;

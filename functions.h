@@ -83,7 +83,7 @@ typedef void *(*bf_read_type) (DbReader&);
    func_not_found signal will not */
 
 extern const char *name_func_by_num(unsigned);
-extern unsigned number_func_by_name(const char *);
+extern unsigned number_func_by_name(StrView);
 
 extern unsigned register_function(const char *, int, int, bf_type,...);
 extern unsigned register_function_with_read_write(const char *, int, int,

@@ -198,7 +198,7 @@ bf_server_log(Var arglist, Byte next, void *vdata, Objid progr)
 	free_var(arglist);
 	return make_error_pack(E_PERM);
     } else {
-	const char *message = arglist.v.list[1].v.str.c_str();
+	const char *message = arglist.v.list[1].v.str.c_trunc();
 	int level = LOG_NONE;
 
 	if (arglist.v.list[0].v.num == 2) {

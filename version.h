@@ -76,6 +76,10 @@ typedef enum {
 				 */
     DBV_Anon,			/* Addition of anonymous objects
 				 */
+    DBV_Unicode,		/* Strings may hold newlines and NULs (written
+				 * as C0 8A and C0 80).  A dump that needs none
+				 * of this is still written as DBV_Anon.
+				 */
     Num_DB_Versions		/* Special: the current version is this - 1. */
 } DB_Version;
 

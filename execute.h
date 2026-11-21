@@ -105,12 +105,12 @@ extern enum outcome do_server_verb_task(Var _this, const char *verb,
 					Var args, const VerbRef& h,
 					Objid player, const char *argstr,
 					Var * result, int do_db_tracebacks);
-extern enum outcome do_server_program_task(Var _this, const char *verb,
+extern enum outcome do_server_program_task(Var _this, StrView verb,
 					   Var args, Var vloc,
-					   const char *verbname,
+					   StrView verbname,
 					   Program * program, Objid progr,
 					   int debug, Objid player,
-					   const char *argstr,
+					   StrView argstr,
 					   Var * result,
 					   int do_db_tracebacks);
 extern enum outcome resume_from_previous_vm(vm the_vm, Var value);

@@ -15,6 +15,8 @@
     Pavel@Xerox.Com
  *****************************************************************************/
 
+#include <string>
+
 #include "my-stdlib.h"
 #include "my-string.h"
 
@@ -44,8 +46,7 @@ aliases(Objid oid)
 }
 
 struct match_data {
-    int lname;
-    const char *name;
+    StrView name;
     Objid exact, partial;
 };
 
@@ -55,18 +56,15 @@ match_proc(struct match_data *d, Objid oid)
     Var names = aliases(oid);
     Str objname = db->object_name(oid);
     int i, result = 0;
-    const char *name;
 
     for (i = 0; i <= names.v.list[0].v.num; i++) {
-	if (i == 0)
-	    name = objname.c_str();
-	else if (names.v.list[i].type != TYPE_STR)
+	if (i != 0 && names.v.list[i].type != TYPE_STR)
 	    continue;
-	else
-	    name = names.v.list[i].v.str.c_str();
 
-	if (!mystrncasecmp(name, d->name, d->lname)) {
-	    if (name[d->lname] == '\0') {	/* exact match */
+	StrView name = (i == 0 ? objname : names.v.list[i].v.str);
+
+	if (str_has_prefix(name, d->name, 0)) {
+	    if (name.len == d->name.len) {	/* exact match */
 		if (d->exact == NOTHING || d->exact == oid)
 		    d->exact = oid;
 		else {
@@ -89,17 +87,12 @@ match_proc(struct match_data *d, Objid oid)
 }
 
 static Objid
-match_contents(Objid player, const char *name)
+match_contents(Objid player, StrView name)
 {
     Objid loc;
     int step;
     Objid oid;
-    struct match_data d;
-
-    d.lname = strlen(name);
-    d.name = name;
-    d.exact = NOTHING;
-    d.partial = FAILED_MATCH;
+    struct match_data d = { name, NOTHING, FAILED_MATCH };
 
     if (!db->valid(player))
 	return FAILED_MATCH;
@@ -130,23 +123,24 @@ match_contents(Objid player, const char *name)
 }
 
 Objid
-match_object(Objid player, const char *name)
+match_object(Objid player, StrView name)
 {
-    if (name[0] == '\0')
+    if (name.len == 0)
 	return NOTHING;
-    if (name[0] == '#') {
+    if (name.p[0] == '#') {
+	std::string number(name.p + 1, name.len - 1);
 	char *p;
-	Objid r = strtol(name + 1, &p, 10);
+	Objid r = strtol(number.c_str(), &p, 10);
 
-	if (*p != '\0' || !db->valid(r))
+	if (p != number.c_str() + number.size() || !db->valid(r))
 	    return FAILED_MATCH;
 	return r;
     }
     if (!db->valid(player))
 	return FAILED_MATCH;
-    if (!mystrcasecmp(name, "me"))
+    if (str_caseeq(name, "me"))
 	return player;
-    if (!mystrcasecmp(name, "here"))
+    if (str_caseeq(name, "here"))
 	return db->object_location(player);
     return match_contents(player, name);
 }

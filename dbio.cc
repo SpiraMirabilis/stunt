@@ -169,7 +169,7 @@ DbReader::read_objid()
     return read_num();
 }
 
-const char *
+StrView
 DbReader::read_string()
 {
     int len, used_stream = 0;
@@ -186,13 +186,36 @@ DbReader::read_string()
 	goto try_again;
     }
     if (len > 0 && _buffer[len - 1] == '\n')
-	_buffer[len - 1] = '\0';
+	_buffer[--len] = '\0';
+
+    char *line = _buffer;
 
     if (used_stream) {
 	stream_add_string(_str, _buffer);
-	return reset_stream(_str);
-    } else
-	return _buffer;
+	len = stream_length(_str);
+	line = reset_stream(_str);
+    }
+
+    /* Since DBV_Unicode a newline inside a string is written as the
+     * bytes C0 8A and a NUL as C0 80 (see DbWriter::write_string()).
+     */
+    if (_version >= DBV_Unicode && memchr(line, 0xC0, len)) {
+	int from, to = 0;
+
+	for (from = 0; from < len; from++) {
+	    unsigned char c = line[from];
+
+	    if (c == 0xC0 && from + 1 < len
+		&& ((unsigned char) line[from + 1] == 0x8A
+		    || (unsigned char) line[from + 1] == 0x80))
+		c = ((unsigned char) line[++from] == 0x8A) ? '\n' : '\0';
+	    line[to++] = c;
+	}
+	len = to;
+	line[len] = '\0';
+    }
+
+    return StrView(line, len);
 }
 
 Str
@@ -366,10 +389,34 @@ DbWriter::write_objid(Objid oid)
     write_num(oid);
 }
 
+/* A string is written as its bytes on one line.  A newline or a NUL
+ * inside it cannot be written that way; they become the two-byte
+ * sequences C0 8A and C0 80, which never occur in UTF-8 text.  Only a
+ * reader of format version DBV_Unicode or later decodes them, so writing
+ * one makes the dump need that version.
+ */
 void
-DbWriter::write_string(const char *s)
+DbWriter::write_string(StrView s)
 {
-    printf("%s\n", s ? s : "");
+    const char *p = s.p, *end = s.p + s.len;
+
+    while (p < end) {
+	const char *q = p;
+
+	while (q < end && *q != '\n' && *q != '\0')
+	    q++;
+	if (q > p && fwrite(p, 1, q - p, _out) != (size_t) (q - p))
+	    throw dbio_failed();
+	if (q < end) {
+	    if (fputs(*q == '\n' ? "\xC0\x8A" : "\xC0\x80", _out) == EOF)
+		throw dbio_failed();
+	    _needs_unicode = true;
+	    q++;
+	}
+	p = q;
+    }
+    if (putc('\n', _out) == EOF)
+	throw dbio_failed();
 }
 
 static int
@@ -403,7 +450,7 @@ DbWriter::write_var(Var v)
     case TYPE_NONE:
 	break;
     case TYPE_STR:
-	write_string(v.v.str.c_str());
+	write_string(v.v.str);
 	break;
     case TYPE_OBJ:
     case TYPE_ERR:

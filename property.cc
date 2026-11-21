@@ -42,7 +42,7 @@ static package
 bf_prop_info(Var arglist, Byte next, void *vdata, Objid progr)
 {				/* (object, prop-name) */
     Var obj = arglist.v.list[1];
-    const char *pname = arglist.v.list[2].v.str.c_str();
+    StrView pname = arglist.v.list[2].v.str;
     std::optional<PropRef> h;
     Var r;
     unsigned flags;
@@ -98,7 +98,8 @@ validate_prop_info(Var v, Objid * owner, unsigned *flags, Str *name)
     if (!db->valid(*owner))
 	return E_INVARG;
 
-    for (*flags = 0, s = v.v.list[2].v.str.c_str(); *s; s++) {
+    for (*flags = 0, s = v.v.list[2].v.str.data();
+	 s < v.v.list[2].v.str.data() + v.v.list[2].v.str.bytes(); s++) {
 	switch (*s) {
 	case 'r':
 	case 'R':
@@ -126,7 +127,7 @@ validate_prop_info(Var v, Objid * owner, unsigned *flags, Str *name)
 }
 
 static enum error
-set_prop_info(Var obj, const char *pname, Var info, Objid progr)
+set_prop_info(Var obj, StrView pname, Var info, Objid progr)
 {
     Objid new_owner;
     unsigned new_flags;
@@ -156,7 +157,7 @@ set_prop_info(Var obj, const char *pname, Var info, Objid progr)
 	if (!db->rename_propdef(obj, pname, new_name))
 	    return E_INVARG;
 
-	h = db->find_property(obj, new_name.c_str(), 0);
+	h = db->find_property(obj, new_name, 0);
     }
     db->set_property_owner(*h, new_owner);
     db->set_property_flags(*h, new_flags);
@@ -168,7 +169,7 @@ static package
 bf_set_prop_info(Var arglist, Byte next, void *vdata, Objid progr)
 {				/* (object, prop-name, {owner, perms [, new-name]}) */
     Var obj = arglist.v.list[1];
-    const char *pname = arglist.v.list[2].v.str.c_str();
+    StrView pname = arglist.v.list[2].v.str;
     Var info = arglist.v.list[3];
     enum error e = set_prop_info(obj, pname, info, progr);
 
@@ -216,7 +217,7 @@ static package
 bf_delete_prop(Var arglist, Byte next, void *vdata, Objid progr)
 {				/* (object, prop-name) */
     Var obj = arglist.v.list[1];
-    const char *pname = arglist.v.list[2].v.str.c_str();
+    StrView pname = arglist.v.list[2].v.str;
     enum error e = E_NONE;
 
     if (!obj.is_object())
@@ -240,7 +241,7 @@ static package
 bf_clear_prop(Var arglist, Byte next, void *vdata, Objid progr)
 {				/* (object, prop-name) */
     Var obj = arglist.v.list[1];
-    const char *pname = arglist.v.list[2].v.str.c_str();
+    StrView pname = arglist.v.list[2].v.str;
     std::optional<PropRef> h;
     Var value;
     enum error e;
@@ -276,7 +277,7 @@ static package
 bf_is_clear_prop(Var arglist, Byte next, void *vdata, Objid progr)
 {				/* (object, prop-name) */
     Var obj = arglist.v.list[1];
-    const char *pname = arglist.v.list[2].v.str.c_str();
+    StrView pname = arglist.v.list[2].v.str;
     std::optional<PropRef> h;
     Var r;
     enum error e;

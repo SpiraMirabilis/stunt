@@ -15,6 +15,8 @@
     Pavel@Xerox.Com
  *****************************************************************************/
 
+#include <string>
+
 #include "my-string.h"
 
 #include "config.h"
@@ -67,7 +69,8 @@ validate_verb_info(Var v, Objid * owner, unsigned *flags, Str *names)
     if (!db->valid(*owner))
 	return E_INVARG;
 
-    for (*flags = 0, s = v.v.list[2].v.str.c_str(); *s; s++) {
+    for (*flags = 0, s = v.v.list[2].v.str.data();
+	 s < v.v.list[2].v.str.data() + v.v.list[2].v.str.bytes(); s++) {
 	switch (*s) {
 	case 'r':
 	case 'R':
@@ -90,27 +93,30 @@ validate_verb_info(Var v, Objid * owner, unsigned *flags, Str *names)
 	}
     }
 
-    s = v.v.list[3].v.str.c_str();
-    while (*s == ' ')
-	s++;
-    if (*s == '\0')
+    /* the names, without leading spaces */
+    StrView all = v.v.list[3].v.str;
+    int skip = 0;
+
+    while (skip < all.len && all.p[skip] == ' ')
+	skip++;
+    if (skip == all.len)
 	return E_INVARG;
 
-    *names = str_dup(s);
+    *names = str_new(all.p + skip, all.len - skip);
 
     return E_NONE;
 }
 
 static int
-match_arg_spec(const char *s, db_arg_spec * spec)
+match_arg_spec(StrView s, db_arg_spec * spec)
 {
-    if (!mystrcasecmp(s, "none")) {
+    if (str_caseeq(s, "none")) {
 	*spec = ASPEC_NONE;
 	return 1;
-    } else if (!mystrcasecmp(s, "any")) {
+    } else if (str_caseeq(s, "any")) {
 	*spec = ASPEC_ANY;
 	return 1;
-    } else if (!mystrcasecmp(s, "this")) {
+    } else if (str_caseeq(s, "this")) {
 	*spec = ASPEC_THIS;
 	return 1;
     } else
@@ -118,16 +124,17 @@ match_arg_spec(const char *s, db_arg_spec * spec)
 }
 
 static int
-match_prep_spec(const char *s, db_prep_spec * spec)
+match_prep_spec(StrView s, db_prep_spec * spec)
 {
-    if (!mystrcasecmp(s, "none")) {
+    if (str_caseeq(s, "none")) {
 	*spec = PREP_NONE;
 	return 1;
-    } else if (!mystrcasecmp(s, "any")) {
+    } else if (str_caseeq(s, "any")) {
 	*spec = PREP_ANY;
 	return 1;
     } else
-	return (*spec = match_prep(s)) != PREP_NONE;
+	return (!s.has_nul()
+		&& (*spec = match_prep(std::string(s.p, s.len).c_str())) != PREP_NONE);
 }
 
 static enum error
@@ -141,9 +148,9 @@ validate_verb_args(Var v, db_arg_spec * dobj, db_prep_spec * prep,
 	  && v.v.list[3].type == TYPE_STR))
 	return E_TYPE;
 
-    if (!match_arg_spec(v.v.list[1].v.str.c_str(), dobj)
-	|| !match_prep_spec(v.v.list[2].v.str.c_str(), prep)
-	|| !match_arg_spec(v.v.list[3].v.str.c_str(), iobj))
+    if (!match_arg_spec(v.v.list[1].v.str, dobj)
+	|| !match_prep_spec(v.v.list[2].v.str, prep)
+	|| !match_arg_spec(v.v.list[3].v.str, iobj))
 	return E_INVARG;
 
     return E_NONE;
@@ -210,7 +217,7 @@ find_described_verb(Var obj, Var desc)
 	return db->find_indexed_verb(obj, desc.v.num);
     else {
 	int flag = server_flag_option("support_numeric_verbname_strings", 0);
-	return db->find_defined_verb(obj, desc.v.str.c_str(), flag);
+	return db->find_defined_verb(obj, desc.v.str, flag);
     }
 }
 
@@ -527,7 +534,7 @@ static package
 bf_respond_to(Var arglist, Byte next, void *data, Objid progr)
 {
     Var object = arglist.v.list[1];
-    const char *verb = arglist.v.list[2].v.str.c_str();
+    StrView verb = arglist.v.list[2].v.str;
 
     if (!object.is_object()) {
 	free_var(arglist);

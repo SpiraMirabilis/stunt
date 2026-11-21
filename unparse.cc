@@ -381,9 +381,9 @@ static void
 unparse_stmt_list(Stream * str, struct Stmt_List list, int indent)
 {
     if (list.index > -1)
-	stream_printf(str, "for %s, %s in (", prog->var_names[list.id].c_str(), prog->var_names[list.index].c_str());
+	stream_printf(str, "for %s, %s in (", prog->var_names[list.id].data(), prog->var_names[list.index].data());
     else
-	stream_printf(str, "for %s in (", prog->var_names[list.id].c_str());
+	stream_printf(str, "for %s in (", prog->var_names[list.id].data());
     unparse_expr(str, list.expr);
     stream_add_char(str, ')');
     output(str);
@@ -396,7 +396,7 @@ unparse_stmt_list(Stream * str, struct Stmt_List list, int indent)
 static void
 unparse_stmt_range(Stream * str, struct Stmt_Range range, int indent)
 {
-    stream_printf(str, "for %s in [", prog->var_names[range.id].c_str());
+    stream_printf(str, "for %s in [", prog->var_names[range.id].data());
     unparse_expr(str, range.from);
     stream_add_string(str, "..");
     unparse_expr(str, range.to);
@@ -412,7 +412,7 @@ static void
 unparse_stmt_fork(Stream * str, struct Stmt_Fork fork_stmt, int indent)
 {
     if (fork_stmt.id >= 0)
-	stream_printf(str, "fork %s (", prog->var_names[fork_stmt.id].c_str());
+	stream_printf(str, "fork %s (", prog->var_names[fork_stmt.id].data());
     else
 	stream_add_string(str, "fork (");
     unparse_expr(str, fork_stmt.time);
@@ -436,7 +436,7 @@ unparse_stmt_catch(Stream * str, struct Stmt_Catch _catch, int indent)
 	indent_stmt(str, indent);
 	stream_add_string(str, "except ");
 	if (ex->id >= 0)
-	    stream_printf(str, "%s ", prog->var_names[ex->id].c_str());
+	    stream_printf(str, "%s ", prog->var_names[ex->id].data());
 	stream_add_char(str, '(');
 	if (ex->codes)
 	    unparse_arglist(str, ex->codes);
@@ -481,7 +481,7 @@ unparse_stmt(Stmt * stmt, int indent)
 		stream_add_string(str, "while (");
 	    else
 		stream_printf(str, "while %s (",
-			      prog->var_names[stmt->s.loop.id].c_str());
+			      prog->var_names[stmt->s.loop.id].data());
 	    unparse_expr(str, stmt->s.loop.condition);
 	    stream_add_char(str, ')');
 	    output(str);
@@ -524,7 +524,7 @@ unparse_stmt(Stmt * stmt, int indent)
 		    stream_printf(str, "%s;", kwd);
 		else
 		    stream_printf(str, "%s %s;", kwd,
-				  prog->var_names[stmt->s.exit].c_str());
+				  prog->var_names[stmt->s.exit].data());
 		output(str);
 	    }
 	    break;
@@ -541,13 +541,13 @@ unparse_stmt(Stmt * stmt, int indent)
 }
 
 static int
-ok_identifier(const char *name)
+ok_identifier(Str name)
 {
-    const char *p = name;
+    const char *p = name.data(), *end = p + name.bytes();
 
-    if (*p != '\0' && (isalpha(*p) || *p == '_')) {
-	while (*++p != '\0' && (isalnum(*p) || *p == '_'));
-	if (*p == '\0' && !find_keyword(name))
+    if (p < end && (isalpha((unsigned char) *p) || *p == '_')) {
+	while (++p < end && (isalnum((unsigned char) *p) || *p == '_'));
+	if (p == end && !find_keyword(name.data()))
 	    return 1;
     }
     return 0;
@@ -564,8 +564,8 @@ unparse_name_expr(Stream * str, Expr * expr)
      */
 
     if (expr->kind == EXPR_VAR && expr->e.var.type == TYPE_STR
-	&& ok_identifier(expr->e.var.v.str.c_str())) {
-	stream_add_string(str, expr->e.var.v.str.c_str());
+	&& ok_identifier(expr->e.var.v.str)) {
+	stream_add_str(str, expr->e.var.v.str);
 	return;
     }
     /* We need to use the full unparser */
@@ -584,9 +584,9 @@ unparse_expr(Stream * str, Expr * expr)
 	    && expr->e.bin.lhs->e.var.v.obj == 0
 	    && expr->e.bin.rhs->kind == EXPR_VAR
 	    && expr->e.bin.rhs->e.var.type == TYPE_STR
-	    && ok_identifier(expr->e.bin.rhs->e.var.v.str.c_str())) {
+	    && ok_identifier(expr->e.bin.rhs->e.var.v.str)) {
 	    stream_add_char(str, '$');
-	    stream_add_string(str, expr->e.bin.rhs->e.var.v.str.c_str());
+	    stream_add_str(str, expr->e.bin.rhs->e.var.v.str);
 	} else {
 	    bracket_lt(str, EXPR_PROP, expr->e.bin.lhs);
 	    if (expr->e.bin.lhs->kind == EXPR_VAR
@@ -604,9 +604,9 @@ unparse_expr(Stream * str, Expr * expr)
 	    && expr->e.verb.obj->e.var.v.obj == 0
 	    && expr->e.verb.verb->kind == EXPR_VAR
 	    && expr->e.verb.verb->e.var.type == TYPE_STR
-	    && ok_identifier(expr->e.verb.verb->e.var.v.str.c_str())) {
+	    && ok_identifier(expr->e.verb.verb->e.var.v.str)) {
 	    stream_add_char(str, '$');
-	    stream_add_string(str, expr->e.verb.verb->e.var.v.str.c_str());
+	    stream_add_str(str, expr->e.verb.verb->e.var.v.str);
 	} else {
 	    bracket_lt(str, EXPR_VERB, expr->e.verb.obj);
 	    stream_add_char(str, ':');
@@ -706,7 +706,7 @@ unparse_expr(Stream * str, Expr * expr)
 	break;
 
     case EXPR_ID:
-	stream_add_string(str, prog->var_names[expr->e.id].c_str());
+	stream_add_str(str, prog->var_names[expr->e.id]);
 	break;
 
     case EXPR_LIST:
@@ -793,10 +793,10 @@ unparse_scatter(Stream * str, Scatter * sc)
 	    stream_add_char(str, '@');
 	    /* fall thru to ... */
 	case SCAT_REQUIRED:
-	    stream_add_string(str, prog->var_names[sc->id].c_str());
+	    stream_add_str(str, prog->var_names[sc->id]);
 	    break;
 	case SCAT_OPTIONAL:
-	    stream_printf(str, "?%s", prog->var_names[sc->id].c_str());
+	    stream_printf(str, "?%s", prog->var_names[sc->id].data());
 	    if (sc->expr) {
 		stream_add_string(str, " = ");
 		unparse_expr(str, sc->expr);

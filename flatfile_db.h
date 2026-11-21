@@ -217,11 +217,11 @@ public:
     Var all_users(void) override;
     int object_isa(Var object, Var parent) override;
     int add_propdef(Var obj, Str pname, Var value, Objid owner, unsigned flags) override;
-    int rename_propdef(Var obj, const char *old, Str _new) override;
-    int delete_propdef(Var obj, const char *pname) override;
+    int rename_propdef(Var obj, StrView old, Str _new) override;
+    int delete_propdef(Var obj, StrView pname) override;
     Var all_propdef_names(Var obj) override;
     void for_each_propval(Var obj, const std::function<void(Var)>& f) override;
-    std::optional<PropRef> find_property(Var obj, const char *name, Var *value) override;
+    std::optional<PropRef> find_property(Var obj, StrView name, Var *value) override;
     Var property_value(const PropRef& h) override;
     void set_property_value(const PropRef& h, Var value) override;
     Objid property_owner(const PropRef& h) override;
@@ -233,9 +233,9 @@ public:
     int add_verb(Var obj, Str vnames, Objid owner, unsigned flags, db_arg_spec dobj, db_prep_spec prep, db_arg_spec iobj) override;
     Var all_verb_names(Var obj) override;
     int set_dump_format(const char *format) override;
-    std::optional<VerbRef> find_command_verb(Objid oid, const char *verb, db_arg_spec dobj, unsigned prep, db_arg_spec iobj) override;
-    std::optional<VerbRef> find_callable_verb(Var recv, const char *verb) override;
-    std::optional<VerbRef> find_defined_verb(Var obj, const char *vname, int allow_numbers) override;
+    std::optional<VerbRef> find_command_verb(Objid oid, StrView verb, db_arg_spec dobj, unsigned prep, db_arg_spec iobj) override;
+    std::optional<VerbRef> find_callable_verb(Var recv, StrView verb) override;
+    std::optional<VerbRef> find_defined_verb(Var obj, StrView vname, int allow_numbers) override;
     std::optional<VerbRef> find_indexed_verb(Var obj, unsigned index) override;
     Str verb_names(const VerbRef& vr) override;
     void set_verb_names(const VerbRef& vr, Str names) override;
@@ -460,8 +460,8 @@ protected:
     /* properties (flatfile_db_properties.cc) */
     Propdef priv_new_propdef(Str name);
     int properties_offset(Var target, Var _this);
-    int property_defined_at(const char *pname, int phash, Object *o);
-    int property_defined_at_or_below(const char *pname, int phash, Object *o);
+    int property_defined_at(StrView pname, int phash, Object *o);
+    int property_defined_at_or_below(StrView pname, int phash, Object *o);
     void insert_prop2(Var obj, int pos, Pval pval);
     void insert_prop(Objid oid, int pos, Pval pval);
     void insert_prop_recursively(Objid root, int prop_pos, Pval pv);
@@ -474,14 +474,14 @@ protected:
     void priv_fix_properties_after_chparent(Var obj, Var old_ancestors, Var new_ancestors, Var anon_kids);
 
     /* verbs and verb cache (flatfile_db_verbs.cc) */
-    int find_verbdef_by_name(Object * o, const char *vname, int check_x_bit);
+    int find_verbdef_by_name(Object * o, StrView vname, int check_x_bit);
     VerbRef make_verb_ref(Object *o, int index);
     Verbdef *verbdef_of(const VerbRef& r, const char *who);
     void panic_verb_ref(const char *who);
     void priv_free_verbdefs(Object *o);
     void priv_affected_callable_verb_lookup(void);
     void make_vc_table(int size);
-    verbdef_definer_data find_callable_verbdef(Object *start, const char *verb);
+    verbdef_definer_data find_callable_verbdef(Object *start, StrView verb);
 
     /* loading and dumping (flatfile_db_dump.cc) */
     void dbv4_ensure_new_object(void);
@@ -568,6 +568,7 @@ protected:
 	const std::function<void(DbWriter&)>& write);
     static int replay_runtime_text(
 	const std::function<int(DbReader&)>& read, const std::string& text);
+    static bool accept_stored_db_version(long long v);
     bool dump_json = false;	/* write JSONL instead of the text format */
 
     /* DB files. */

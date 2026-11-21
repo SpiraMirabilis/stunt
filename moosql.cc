@@ -196,15 +196,16 @@ static void assignFieldNames(MYSQL_CONN *wrapper) {
 
 }
 
-static char* myEscapeStr(MYSQL_CONN *wrapper, const char *startStr) {
-	// worst case is every character needs to be escaped, so we need srlen*2 and 1 more for null
-	int newLen = (strlen(startStr) * 2) + 1;
+static char* myEscapeStr(MYSQL_CONN *wrapper, StrView start) {
+	const char *startStr = start.p;
+	// worst case is every character needs to be escaped, so we need len*2 and 1 more for null
+	int newLen = (start.len * 2) + 1;
 	char *tStr = (char*)malloc(newLen);
 	memset(tStr, '\0', newLen);
 	if (wrapper == NULL)
-		mysql_escape_string(tStr, startStr, strlen(startStr));
+		mysql_escape_string(tStr, startStr, start.len);
 	else
-		mysql_real_escape_string(wrapper->conn, tStr, startStr, strlen(startStr));
+		mysql_real_escape_string(wrapper->conn, tStr, startStr, start.len);
 
 	char *endStr = (char*)malloc(strlen(tStr)+1);
 	strcpy(endStr,tStr);
@@ -407,25 +408,25 @@ static int mysql_connection_status(MYSQL_CONN *wrapper) {
 static int compare_options(Var key, Var value, void *sptr, int first) {
 	MYSQL_CONN *wrapper = (MYSQL_CONN*)sptr;
 	if (key.type == TYPE_STR) {
-		if (!strcmp(key.v.str.c_str(), "auto-json")) {
-			if (!strcmp(value.v.str.c_str(), "yes"))
+		if (str_eq(key.v.str, "auto-json")) {
+			if (str_eq(value.v.str, "yes"))
 				wrapper->auto_json = 1;
-			else if (!strcmp(value.v.str.c_str(), "no"))
+			else if (str_eq(value.v.str, "no"))
 				wrapper->auto_json = 0;
-		} else if (!strcmp(key.v.str.c_str(), "json-mode")) {
-			if (!strcmp(value.v.str.c_str(), "embedded-types"))
+		} else if (str_eq(key.v.str, "json-mode")) {
+			if (str_eq(value.v.str, "embedded-types"))
 				wrapper->json_mode = MODE_EMBEDDED_TYPES;
-			else if (!strcmp(value.v.str.c_str(), "common-subset"))
+			else if (str_eq(value.v.str, "common-subset"))
 				wrapper->json_mode = MODE_COMMON_SUBSET;
-		} else if (!strcmp(key.v.str.c_str(), "row-type")) {
-			if (!strcmp(value.v.str.c_str(), "key-value-pair"))
+		} else if (str_eq(key.v.str, "row-type")) {
+			if (str_eq(value.v.str, "key-value-pair"))
 				wrapper->row_type = MODE_KEY_VALUE_PAIR;
-			else if (!strcmp(value.v.str.c_str(), "value-list"))
+			else if (str_eq(value.v.str, "value-list"))
 				wrapper->row_type = MODE_VALUE_LIST;
-		} else if (!strcmp(key.v.str.c_str(), "convert-types")) {
-			if (!strcmp(value.v.str.c_str(), "yes"))
+		} else if (str_eq(key.v.str, "convert-types")) {
+			if (str_eq(value.v.str, "yes"))
 				wrapper->convert_types = 1;
-			else if (!strcmp(value.v.str.c_str(), "no"))
+			else if (str_eq(value.v.str, "no"))
 				wrapper->convert_types = 0;
 		}
 	}
@@ -792,7 +793,8 @@ static package bf_mysql_query(Var arglist, Byte next, void *vdata, Objid progr) 
 		return make_error_pack(E_INVARG);
 	}
 	/* query points into arglist, so free it only after the query is sent */
-	int failed = mysql_query(wrapper->conn, arglist.v.list[2].v.str.c_str()) != 0;
+	int failed = mysql_real_query(wrapper->conn, arglist.v.list[2].v.str.data(),
+				      arglist.v.list[2].v.str.bytes()) != 0;
 	free_var(arglist);
 	if (failed) {
 		/* there is an error, so we will return that string. similar to below which
@@ -820,11 +822,16 @@ bf_mysql_connect(Var arglist, Byte next, void *vdata, Objid progr) {
 		return make_error_pack(E_PERM);
 	}
 	Objid cid=next_mysql_connection - 1;
-	const char *hostname = arglist.v.list[1].v.str.c_str();
+	const char *hostname = str_c_text(arglist.v.list[1].v.str);
 	const int port = arglist.v.list[2].v.num;
-	const char *username = arglist.v.list[3].v.str.c_str();
-	const char *password = arglist.v.list[4].v.str.c_str();
-	const char *dbname = arglist.v.list[5].v.str.c_str();
+	const char *username = str_c_text(arglist.v.list[3].v.str);
+	const char *password = str_c_text(arglist.v.list[4].v.str);
+	const char *dbname = str_c_text(arglist.v.list[5].v.str);
+	if (!hostname || !username || !password || !dbname) {
+		/* a NUL in one of the strings */
+		free_var(arglist);
+		return make_error_pack(E_INVARG);
+	}
 	if (arglist.v.list[0].v.num == 6)
 		cid = arglist.v.list[6].v.obj;
 	/* try to connect to mysql server */
@@ -878,7 +885,7 @@ bf_mysql_connect(Var arglist, Byte next, void *vdata, Objid progr) {
 
 static package bf_mysql_escape_str(Var arglist, Byte next, void *vdata, Objid progr) {
 	MYSQL_CONN *wrapper;
-	const char *string;
+	Str string;
 	if (arglist.v.list[0].v.num == 2) {
 		if (arglist.v.list[1].type != TYPE_OBJ) {
 			free_var(arglist);
@@ -899,14 +906,14 @@ static package bf_mysql_escape_str(Var arglist, Byte next, void *vdata, Objid pr
 			return make_error_pack(E_INVARG);
 		}
 
-		string = arglist.v.list[2].v.str.c_str();
+		string = arglist.v.list[2].v.str;
 	} else {
 		if (arglist.v.list[1].type != TYPE_STR) {
 			free_var(arglist);
 			return make_error_pack(E_TYPE);
 		}
 		wrapper = NULL;
-		string = arglist.v.list[1].v.str.c_str();
+		string = arglist.v.list[1].v.str;
 	}
 
 	Var end;

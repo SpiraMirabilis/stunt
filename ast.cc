@@ -93,12 +93,19 @@ deallocate(void *ptr)
 }
 
 char *
+alloc_string(const char *buffer, int length)
+{
+    char *string = (char *)allocate(length + 1, M_STRING);
+
+    memcpy(string, buffer, length);
+    string[length] = '\0';
+    return string;
+}
+
+char *
 alloc_string(const char *buffer)
 {
-    char *string = (char *)allocate(strlen(buffer) + 1, M_STRING);
-
-    strcpy(string, buffer);
-    return string;
+    return alloc_string(buffer, strlen(buffer));
 }
 
 void

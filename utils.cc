@@ -102,49 +102,95 @@ mystrncasecmp(const char *ss, const char *tt, int n)
 }
 
 int
-verbcasecmp(const char *verb, const char *word)
+str_cmp(StrView a, StrView b)
 {
+    int n = a.len < b.len ? a.len : b.len;
+    int r = n ? memcmp(a.p, b.p, n) : 0;
+
+    return r ? r : a.len - b.len;
+}
+
+int
+str_casecmp(StrView a, StrView b)
+{
+    const unsigned char *s = (const unsigned char *) a.p;
+    const unsigned char *t = (const unsigned char *) b.p;
+    int n = a.len < b.len ? a.len : b.len;
+
+    if (s != t)
+	for (int i = 0; i < n; i++)
+	    if (cmap[s[i]] != cmap[t[i]])
+		return cmap[s[i]] - cmap[t[i]];
+    return a.len - b.len;
+}
+
+bool
+str_eq(StrView a, StrView b)
+{
+    return a.len == b.len && (a.p == b.p || memcmp(a.p, b.p, a.len) == 0);
+}
+
+bool
+str_caseeq(StrView a, StrView b)
+{
+    return a.len == b.len && str_casecmp(a, b) == 0;
+}
+
+bool
+str_has_prefix(StrView s, StrView prefix, int case_matters)
+{
+    if (prefix.len > s.len)
+	return false;
+    s.len = prefix.len;
+    return case_matters ? str_eq(s, prefix) : str_caseeq(s, prefix);
+}
+
+int
+verbcasecmp(StrView verb, StrView word)
+{
+    const unsigned char *v = (const unsigned char *) verb.p;
+    const unsigned char *vend = v + verb.len;
+    const unsigned char *wstart = (const unsigned char *) word.p;
+    const unsigned char *wend = wstart + word.len;
     const unsigned char *w;
-    const unsigned char *v = (const unsigned char *) verb;
     enum {
 	none, inner, end
     } star;
 
-    if (verb == word) {
+    if (verb.p == word.p && verb.len == word.len) {
 	return 1;
     }
-    while (*v) {
-	w = (const unsigned char *) word;
+    while (v < vend) {
+	w = wstart;
 	star = none;
 	while (1) {
-	    while (*v == '*') {
+	    while (v < vend && *v == '*') {
 		v++;
-		star = (!*v || *v == ' ') ? end : inner;
+		star = (v == vend || *v == ' ') ? end : inner;
 	    }
-	    if (!*v || *v == ' ' || !*w || cmap[*w] != cmap[*v])
+	    if (v == vend || *v == ' ' || w == wend || cmap[*w] != cmap[*v])
 		break;
 	    w++;
 	    v++;
 	}
-	if (!*w ? (star != none || !*v || *v == ' ')
+	if (w == wend ? (star != none || v == vend || *v == ' ')
 	    : (star == end))
 	    return 1;
-	while (*v && *v != ' ')
+	while (v < vend && *v != ' ')
 	    v++;
-	while (*v == ' ')
+	while (v < vend && *v == ' ')
 	    v++;
     }
     return 0;
 }
 
 unsigned
-str_hash(const char *s)
+str_hash(StrView s)
 {
-    register unsigned ans = 0;
+    unsigned ans = 0;
 
-    while (*s) {
-	ans = (ans << 3) + (ans >> 28) + cmap[(unsigned char) *s++];
-    }
+    for (int i = 0; i < s.len; i++)
+	ans = (ans << 3) + (ans >> 28) + cmap[(unsigned char) s.p[i]];
     return ans;
 }
 
@@ -176,7 +222,7 @@ complex_free_var(Var v)
 {
     switch ((int) v.type) {
     case TYPE_STR:
-	if (v.v.str.c_str())
+	if (!v.v.str.is_null())
 	    free_str(v.v.str);
 	break;
     case TYPE_FLOAT:
@@ -246,7 +292,7 @@ complex_free_var(Var v)
 {
     switch ((int) v.type) {
     case TYPE_STR:
-	if (v.v.str.c_str())
+	if (!v.v.str.is_null())
 	    free_str(v.v.str);
 	break;
     case TYPE_FLOAT:
@@ -291,7 +337,7 @@ complex_var_ref(Var v)
 {
     switch ((int) v.type) {
     case TYPE_STR:
-	addref(v.v.str.c_str());
+	addref(v.v.str.p);
 	break;
     case TYPE_FLOAT:
 	addref(v.v.fnum);
@@ -321,7 +367,7 @@ complex_var_ref(Var v)
 {
     switch ((int) v.type) {
     case TYPE_STR:
-	addref(v.v.str.c_str());
+	addref(v.v.str.p);
 	break;
     case TYPE_FLOAT:
 	addref(v.v.fnum);
@@ -349,7 +395,7 @@ complex_var_dup(Var v)
 {
     switch ((int) v.type) {
     case TYPE_STR:
-	v.v.str = str_dup(v.v.str.c_str());
+	v.v.str = str_ref(v.v.str);
 	break;
     case TYPE_FLOAT:
 	v = new_float(*v.v.fnum);
@@ -378,7 +424,7 @@ var_refcount(Var v)
 {
     switch ((int) v.type) {
     case TYPE_STR:
-	return refcount(v.v.str.c_str());
+	return refcount(v.v.str.p);
 	break;
     case TYPE_LIST:
 	return refcount(v.v.list);
@@ -405,7 +451,7 @@ is_true(Var v)
 {
     return ((v.type == TYPE_INT && v.v.num != 0)
 	    || (v.type == TYPE_FLOAT && *v.v.fnum != 0.0)
-	    || (v.type == TYPE_STR && v.v.str.c_str() && *v.v.str.c_str() != '\0')
+	    || (v.type == TYPE_STR && !v.v.str.is_null() && v.v.str.bytes() != 0)
 	    || (v.type == TYPE_LIST && v.v.list[0].v.num != 0)
 	    || (v.type == TYPE_MAP && !mapempty(v)));
 }
@@ -427,12 +473,12 @@ compare(Var lhs, Var rhs, int case_matters)
 	case TYPE_ERR:
 	    return lhs.v.err - rhs.v.err;
 	case TYPE_STR:
-	    if (lhs.v.str.c_str() == rhs.v.str.c_str())
+	    if (lhs.v.str.same(rhs.v.str))
 		return 0;
 	    else if (case_matters)
-		return strcmp(lhs.v.str.c_str(), rhs.v.str.c_str());
+		return str_cmp(lhs.v.str, rhs.v.str);
 	    else
-		return mystrcasecmp(lhs.v.str.c_str(), rhs.v.str.c_str());
+		return str_casecmp(lhs.v.str, rhs.v.str);
 	case TYPE_FLOAT:
 	    if (lhs.v.fnum == rhs.v.fnum)
 		return 0;
@@ -461,12 +507,12 @@ equality(Var lhs, Var rhs, int case_matters)
 	case TYPE_ERR:
 	    return lhs.v.err == rhs.v.err;
 	case TYPE_STR:
-	    if (lhs.v.str.c_str() == rhs.v.str.c_str())
+	    if (lhs.v.str.same(rhs.v.str))
 		return 1;
 	    else if (case_matters)
-		return !strcmp(lhs.v.str.c_str(), rhs.v.str.c_str());
+		return str_eq(lhs.v.str, rhs.v.str);
 	    else
-		return !mystrcasecmp(lhs.v.str.c_str(), rhs.v.str.c_str());
+		return str_caseeq(lhs.v.str, rhs.v.str);
 	case TYPE_FLOAT:
 	    if (lhs.v.fnum == rhs.v.fnum)
 		return 1;
@@ -486,80 +532,78 @@ equality(Var lhs, Var rhs, int case_matters)
 }
 
 void
-stream_add_strsub(Stream *str, const char *source, const char *what, const char *with, int case_counts)
+stream_add_strsub(Stream *str, StrView source, StrView what, StrView with, int case_counts)
 {
-    int lwhat = strlen(what);
+    const char *s = source.p, *end = source.p + source.len;
 
-    while (*source) {
-	if (!(case_counts ? strncmp(source, what, lwhat)
-	      : mystrncasecmp(source, what, lwhat))) {
-	    stream_add_string(str, with);
-	    source += lwhat;
+    while (s < end) {
+	if (str_has_prefix(StrView(s, end - s), what, case_counts)) {
+	    stream_add_str(str, with);
+	    s += what.len;
 	} else
-	    stream_add_char(str, *source++);
+	    stream_add_char(str, *s++);
     }
 }
 
-const char *
-strtr(const char *source, int source_len,
-      const char *from, int from_len,
-      const char *to, int to_len,
-      int case_counts)
+/* The result is in a stream that the next call reuses; take it with
+ * `str_from_stream()'.
+ */
+Stream *
+strtr(StrView source, StrView from, StrView to, int case_counts)
 {
     int i;
-    char temp[128];
+    /* What each byte becomes, or -1 if it is deleted. */
+    int temp[256];
     static Stream *str = 0;
 
     if (!str)
 	str = new_stream(100);
 
-    memcpy(temp, ascii, 128);
+    for (i = 0; i < 256; i++)
+	temp[i] = i;
 
-    for (i = 0; i < from_len; i++) {
-	int c = from[i];
-	if (!case_counts && isalpha(c)) {
-	    temp[toupper(c)] = i < to_len ? toupper(to[i]) : 0;
-	    temp[tolower(c)] = i < to_len ? tolower(to[i]) : 0;
+    for (i = 0; i < from.len; i++) {
+	unsigned char c = from.p[i];
+	if (!case_counts && c < 128 && isalpha(c)) {
+	    unsigned char t = i < to.len ? to.p[i] : 0;
+	    temp[toupper(c)] = i < to.len ? (t < 128 ? toupper(t) : t) : -1;
+	    temp[tolower(c)] = i < to.len ? (t < 128 ? tolower(t) : t) : -1;
 	}
 	else {
-	    temp[c] = i < to_len ? to[i] : 0;
+	    temp[c] = i < to.len ? (unsigned char) to.p[i] : -1;
 	}
     }
 
-    for (i = 0; i < source_len; i++) {
-	int c = temp[source[i]];
-	if (c > 0)
+    for (i = 0; i < source.len; i++) {
+	int c = temp[(unsigned char) source.p[i]];
+	if (c >= 0)
 	    stream_add_char(str, c);
     }
 
-    return reset_stream(str);
+    return str;
 }
 
 int
-strindex(const char *source, int source_len,
-         const char *what, int what_len, int case_counts)
+strindex(StrView source, StrView what, int case_counts)
 {
     const char *s, *e;
 
-    for (s = source, e = source + source_len - what_len; s <= e; s++) {
-	if (!(case_counts ? strncmp(s, what, what_len)
-	      : mystrncasecmp(s, what, what_len))) {
-	    return s - source + 1;
+    for (s = source.p, e = source.p + source.len - what.len; s <= e; s++) {
+	if (str_has_prefix(StrView(s, what.len), what, case_counts)) {
+	    return s - source.p + 1;
 	}
     }
     return 0;
 }
 
 int
-strrindex(const char *source, int source_len,
-          const char *what, int what_len, int case_counts)
+strrindex(StrView source, StrView what, int case_counts)
 {
     const char *s;
 
-    for (s = source + source_len - what_len; s >= source; s--) {
-	if (!(case_counts ? strncmp(s, what, what_len)
-	      : mystrncasecmp(s, what, what_len))) {
-	    return s - source + 1;
+    for (s = source.p + source.len - what.len; s >= source.p; s--) {
+	if (str_has_prefix(StrView(s, what.len), what, case_counts)) {
+	    return s - source.p + 1;
 	}
     }
     return 0;
@@ -651,10 +695,10 @@ raw_bytes_to_clean(const char *buffer, int buflen)
 }
 
 const char *
-clean_to_raw_bytes(const char *buffer, int *buflen)
+clean_to_raw_bytes(StrView buffer, int *buflen)
 {
-    *buflen = strlen(buffer);
-    return buffer;
+    *buflen = buffer.len;
+    return buffer.p;
 }
 
 void
@@ -686,17 +730,17 @@ raw_bytes_to_binary(const char *buffer, int buflen)
 }
 
 const char *
-binary_to_raw_bytes(const char *binary, int *buflen)
+binary_to_raw_bytes(StrView binary, int *buflen)
 {
     static Stream *s = 0;
-    const char *ptr = binary;
+    const char *ptr = binary.p, *end = binary.p + binary.len;
 
     if (!s)
 	s = new_stream(100);
     else
 	reset_stream(s);
 
-    while (*ptr) {
+    while (ptr < end) {
 	unsigned char c = *ptr++;
 
 	if (c != '~')
@@ -706,7 +750,7 @@ binary_to_raw_bytes(const char *binary, int *buflen)
 	    char cc = 0;
 
 	    for (i = 1; i <= 2; i++) {
-		c = toupper(*ptr++);
+		c = ptr < end ? toupper((unsigned char) *ptr++) : 0;
 		if (('0' <= c && c <= '9') || ('A' <= c && c <= 'F'))
 		    cc = cc * 16 + (c <= '9' ? c - '0' : c - 'A' + 10);
 		else

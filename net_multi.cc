@@ -328,7 +328,7 @@ new_nhandle(int rfd, int wfd, const char *local_name, const char *remote_name,
 
     stream_printf(s, "%s %s %s",
 		  local_name, outbound ? "to" : "from", remote_name);
-    h->name = str_dup(reset_stream(s));
+    h->name = str_from_stream(s);
 
     return h;
 }
@@ -405,7 +405,7 @@ accept_new_connection(nlistener * l)
 
     switch (proto_accept_connection(l->fd, &rfd, &wfd, &host_name)) {
     case PA_OKAY:
-	make_new_connection(l->slistener, rfd, wfd, l->name.c_str(), host_name, 0);
+	make_new_connection(l->slistener, rfd, wfd, l->name.c_trunc(), host_name, 0);
 	break;
 
     case PA_FULL:
@@ -414,7 +414,7 @@ accept_new_connection(nlistener * l)
 	if (proto_accept_connection(l->fd, &rfd, &wfd, &host_name) != PA_OKAY)
 	    errlog("Can't accept connection even by emptying pockets!\n");
 	else {
-	    nh.ptr = h = new_nhandle(rfd, wfd, l->name.c_str(), host_name, 0);
+	    nh.ptr = h = new_nhandle(rfd, wfd, l->name.c_trunc(), host_name, 0);
 	    server_refuse_connection(l->slistener, nh);
 	    close_nhandle(h);
 	}
@@ -533,9 +533,9 @@ network_listen(network_listener nl)
 }
 
 int
-network_send_line(network_handle nh, const char *line, int flush_ok)
+network_send_line(network_handle nh, StrView line, int flush_ok)
 {
-    return enqueue_output(nh, line, strlen(line), 1, flush_ok);
+    return enqueue_output(nh, line.p, line.len, 1, flush_ok);
 }
 
 int
@@ -610,7 +610,7 @@ network_connection_name(network_handle nh)
 {
     nhandle *h = (nhandle *) nh.ptr;
 
-    return h->name.c_str();
+    return h->name.data();
 }
 
 void

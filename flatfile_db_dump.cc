@@ -153,7 +153,7 @@ FlatFileDatabase::read_verbdef(DbReader& r, Verbdef * v)
 void
 FlatFileDatabase::write_verbdef(DbWriter& w, Verbdef * v)
 {
-    w.write_string(v->name.c_str());
+    w.write_string(v->name);
     w.write_objid(v->owner);
     w.write_num(v->perms);
     w.write_num(v->prep);
@@ -169,7 +169,7 @@ FlatFileDatabase::read_propdef(DbReader& r)
 void
 FlatFileDatabase::write_propdef(DbWriter& w, Propdef * p)
 {
-    w.write_string(p->name.c_str());
+    w.write_string(p->name);
 }
 
 void
@@ -243,9 +243,9 @@ FlatFileDatabase::v4_read_object(DbReader& r)
 	o->propdefs.max_length = i;
 	for (i = 0; i < o->propdefs.cur_length; i++) {
 	    o->propdefs.l[i] = read_propdef(r);
-#define CHECK_PROP_NAME(PROPERTY, property) !mystrcasecmp(o->propdefs.l[i].name.c_str(), #property) ||
+#define CHECK_PROP_NAME(PROPERTY, property) str_caseeq(o->propdefs.l[i].name, #property) ||
 	    if (BUILTIN_PROPERTIES(CHECK_PROP_NAME) 0)
-		oklog("DB_WARNING: Property #%d.%s has a reserved name\n", o->id, o->propdefs.l[i].name.c_str());
+		oklog("DB_WARNING: Property #%d.%s has a reserved name\n", o->id, o->propdefs.l[i].name.c_trunc());
 #undef CHECK_PROP
 	}
     }
@@ -323,9 +323,9 @@ FlatFileDatabase::ng_read_object(DbReader& r, int anonymous)
 	o->propdefs.max_length = i;
 	for (i = 0; i < o->propdefs.cur_length; i++) {
 	    o->propdefs.l[i] = read_propdef(r);
-#define CHECK_PROP_NAME(PROPERTY, property) !mystrcasecmp(o->propdefs.l[i].name.c_str(), #property) ||
+#define CHECK_PROP_NAME(PROPERTY, property) str_caseeq(o->propdefs.l[i].name, #property) ||
 	    if (BUILTIN_PROPERTIES(CHECK_PROP_NAME) 0)
-		oklog("DB_WARNING: Property #%d.%s has a reserved name\n", o->id, o->propdefs.l[i].name.c_str());
+		oklog("DB_WARNING: Property #%d.%s has a reserved name\n", o->id, o->propdefs.l[i].name.c_trunc());
 #undef CHECK_PROP
 	}
     }
@@ -357,7 +357,7 @@ FlatFileDatabase::ng_write_object(DbWriter& w, Objid oid)
     o = priv_find_object(oid);
 
     w.printf("#%d\n", oid);
-    w.write_string(o->name.c_str());
+    w.write_string(o->name);
     w.write_num(o->flags);
 
     w.write_objid(o->owner);
@@ -806,7 +806,7 @@ fmt_verb_name(void *data)
     Str names = db->verb_names(*h);
 
     unparse_value(s, h->definer);
-    stream_printf(s, ":%s", names.c_str());
+    stream_printf(s, ":%s", names.c_trunc());
     free_str(names);
 
     return reset_stream(s);
@@ -1017,8 +1017,15 @@ FlatFileDatabase::write_db_file(DbWriter& w, const char *reason)
     int i;
     volatile int success = 1;
 
+    /* The dump is written as DBV_Anon unless it turns out to hold
+     * something only DBV_Unicode can express.  That is known only at the
+     * end, so the header, whose length is the same for both, is written
+     * again then.
+     */
+    int escapes_before = unparse_new_escapes;
+
     try {
-	w.printf(header_format_string, current_db_version);
+	w.printf(header_format_string, DBV_Anon);
 
 	user_list = all_users_list;
 
@@ -1071,9 +1078,22 @@ FlatFileDatabase::write_db_file(DbWriter& w, const char *reason)
 		    v = &o->verbdefs[vi];
 		    if (v->program) {
 			w.printf("#%d:%d\n", oid, vcount);
-			if (v->program == unloaded_program)
-			    w.printf("%s.\n", stored_source(o, vi).c_str());
-			else
+			if (v->program == unloaded_program) {
+			    /* Stored source is copied, not unparsed;
+			     * look for the new escapes ourselves.  A
+			     * backslash only occurs in string literals.
+			     */
+			    std::string source = stored_source(o, vi);
+
+			    for (size_t k = 0; k + 1 < source.size(); k++)
+				if (source[k] == '\\') {
+				    if (source[k + 1] != '"'
+					&& source[k + 1] != '\\')
+					w.set_needs_unicode();
+				    k++;
+				}
+			    w.printf("%s.\n", source.c_str());
+			} else
 			    w.write_program(v->program);
 			if (++i % 5000 == 0 || i == nprogs)
 			    oklog("%s: Done writing %d verb programs ...\n",
@@ -1082,6 +1102,14 @@ FlatFileDatabase::write_db_file(DbWriter& w, const char *reason)
 		    vcount++;
 		}
 	    }
+	}
+
+	if (w.needs_unicode() || unparse_new_escapes != escapes_before) {
+	    if (fflush(w.file()) != 0 || fseek(w.file(), 0, SEEK_SET) != 0)
+		throw dbio_failed();
+	    w.printf(header_format_string, DBV_Unicode);
+	    if (fflush(w.file()) != 0 || fseek(w.file(), 0, SEEK_END) != 0)
+		throw dbio_failed();
 	}
     }
     catch (dbio_failed& exception) {

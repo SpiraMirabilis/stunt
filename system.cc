@@ -50,8 +50,11 @@ bf_getenv(Var arglist, Byte next, void *vdata, Objid progr)
     }
     else {
 	const char *str;
+	const char *name = str_c_text(arglist.v.list[1].v.str);
 
-	if ((str = getenv(arglist.v.list[1].v.str.c_str())) != NULL) {
+	if (!name) {
+	    pack = make_error_pack(E_INVARG);
+	} else if ((str = getenv(name)) != NULL) {
 	    pack = make_var_pack(str_dup_to_var(raw_bytes_to_binary(str, strlen(str))));
 	} else {
 	    pack = no_var_pack();

@@ -151,14 +151,14 @@ str_intern_close(void)
 }
 
 static struct intern_entry *
-find_interned_string(const char *s, unsigned hash)
+find_interned_string(StrView s, unsigned hash)
 {
     int bucket = hash % intern_table_size;
     struct intern_entry *p;
     
     for (p = intern_table[bucket]; p; p = p->next) {
         if (hash == p->hash) {
-            if (!strcmp(s, p->s.c_str())) {
+            if (str_eq(s, p->s)) {
                 return p;
             }
         }
@@ -222,19 +222,15 @@ intern_rehash(int new_size) {
 /* Make an immutable copy of s.  If there's an intern table open,
    possibly share storage. */
 Str
-str_intern(const char *s)
+str_intern(StrView s)
 {
     struct intern_entry *e;
     unsigned hash;
     Str r;
     
-    if (s == NULL || *s == '\0') {
-        /* str_dup already has a canonical empty string */
-        return str_dup(s);
-    }
-    
-    if (intern_table == NULL) {
-        return str_dup(s);
+    if (s.len == 0 || intern_table == NULL) {
+        /* str_new already has a canonical empty string */
+        return str_new(s);
     }
     
     hash = str_hash(s);
@@ -251,7 +247,7 @@ str_intern(const char *s)
         intern_rehash(intern_table_size * 2);
     }
     
-    r = str_dup(s);
+    r = str_new(s);
     r = str_ref(r);
     add_interned_string(r, hash);
     
@@ -261,9 +257,9 @@ str_intern(const char *s)
 #else /* STRING_INTERNING */
 
 Str
-str_intern(const char *s)
+str_intern(StrView s)
 {
-	return str_dup(s);
+	return str_new(s);
 }
 
 void

@@ -42,26 +42,29 @@ init_casefold_once(void)
 }
 
 static const char *
-translate_pattern(const char *pattern, int *tpatlen)
+translate_pattern(StrView pattern, int *tpatlen)
 {
     /* Translate a MOO pattern into a more standard syntax.  Effectively, this
      * just involves converting from `%' escapes into `\' escapes.
      */
 
     static Stream *s = 0;
-    const char *p = pattern;
+    const char *p = pattern.p, *end = pattern.p + pattern.len;
     char c;
+
+    /* The next byte of the pattern; stops at the end. */
+#define NEXT()	(p < end ? *p++ : (p = end + 1, '\0'))
 
     if (!s)
 	s = new_stream(100);
 
-    while (*p) {
+    while (p < end) {
 	switch (c = *p++) {
 	case '%':
-	    c = *p++;
-	    if (!c)
+	    if (p >= end)
 		goto fail;
-	    else if (strchr(".*+?[^$|()123456789bB<>wW", c))
+	    c = *p++;
+	    if (c && strchr(".*+?[^$|()123456789bB<>wW", c))
 		stream_add_char(s, '\\');
 	    stream_add_char(s, c);
 	    break;
@@ -72,22 +75,22 @@ translate_pattern(const char *pattern, int *tpatlen)
 	    /* Any '%' or '\' characters inside a charset should be copied
 	     * over without translation. */
 	    stream_add_char(s, c);
-	    c = *p++;
+	    c = NEXT();
 	    if (c == '^') {
 		stream_add_char(s, c);
-		c = *p++;
+		c = NEXT();
 	    }
 	    /* This is the only place a ']' can appear and not be the end of
 	     * the charset. */
 	    if (c == ']') {
 		stream_add_char(s, c);
-		c = *p++;
+		c = NEXT();
 	    }
-	    while (c && c != ']') {
+	    while (p <= end && c != ']') {
 		stream_add_char(s, c);
-		c = *p++;
+		c = NEXT();
 	    }
-	    if (!c)
+	    if (p > end)
 		goto fail;
 	    else
 		stream_add_char(s, c);
@@ -97,6 +100,8 @@ translate_pattern(const char *pattern, int *tpatlen)
 	    break;
 	}
     }
+
+#undef NEXT
 
     *tpatlen = stream_length(s);
     return reset_stream(s);
@@ -109,7 +114,7 @@ translate_pattern(const char *pattern, int *tpatlen)
 #define MOO_SYNTAX	(RE_CONTEXT_INDEP_OPS)
 
 Pattern
-new_pattern(const char *pattern, int case_matters)
+new_pattern(StrView pattern, int case_matters)
 {
     int tpatlen = -1;
     const char *tpattern = translate_pattern(pattern, &tpatlen);
@@ -139,15 +144,15 @@ new_pattern(const char *pattern, int case_matters)
 }
 
 Match_Result
-match_pattern(Pattern p, const char *string, Match_Indices * indices,
+match_pattern(Pattern p, StrView string, Match_Indices * indices,
 	      int is_reverse)
 {
     regexp_t buf = (regexp_t)p.ptr;
-    int len = strlen(string);
+    int len = string.len;
     int i;
     struct re_registers regs;
 
-    switch (re_search(buf, (char *)string, len,
+    switch (re_search(buf, (char *) string.p, len,
 		      is_reverse ? len : 0,
 		      is_reverse ? -len : len,
 		      &regs)) {

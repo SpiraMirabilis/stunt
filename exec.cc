@@ -371,7 +371,14 @@ bf_exec(Var arglist, Byte next, void *vdata, Objid progr)
     }
 
     /* check the path */
-    cmd = arglist.v.list[1].v.list[1].v.str.c_str();
+    /* the command and its arguments go to execve() as C text */
+    FOR_EACH(v, arglist.v.list[1], i, c) {
+	if (!str_c_text(v.v.str)) {
+	    pack = make_raise_pack(E_INVARG, "Invalid argument", var_ref(zero));
+	    goto free_arglist;
+	}
+    }
+    cmd = arglist.v.list[1].v.list[1].v.str.data();
     if (0 == strlen(cmd)) {
 	pack = make_raise_pack(E_INVARG, "Invalid path", var_ref(zero));
 	goto free_arglist;
@@ -398,7 +405,7 @@ bf_exec(Var arglist, Byte next, void *vdata, Objid progr)
     in = NULL;
     len = 0;
     if (listlength(arglist) > 1) {
-	if ((in = binary_to_raw_bytes(arglist.v.list[2].v.str.c_str(), &len)) == NULL) {
+	if ((in = binary_to_raw_bytes(arglist.v.list[2].v.str, &len)) == NULL) {
 	    pack = make_error_pack(E_INVARG);
 	    goto free_cmd;
 	}
@@ -425,7 +432,7 @@ bf_exec(Var arglist, Byte next, void *vdata, Objid progr)
 
     args = (const char **)mymalloc(sizeof(const char *) * i, M_ARRAY);
     FOR_EACH(v, arglist.v.list[1], i, c)
-	args[i - 1] = strdup(v.v.str.c_str());
+	args[i - 1] = strdup(v.v.str.data());
     args[i - 1] = NULL;
 
     tw = malloc_task_waiting_on_exec();
@@ -511,10 +518,10 @@ deal_with_child_exit(void)
 	    v.v.list[1].v.num = tw->code;
 	    stdout_readable(tw->fout, tw);
 	    v.v.list[2].type = TYPE_STR;
-	    v.v.list[2].v.str = str_dup(reset_stream(tw->sout));
+	    v.v.list[2].v.str = str_from_stream(tw->sout);
 	    stderr_readable(tw->ferr, tw);
 	    v.v.list[3].type = TYPE_STR;
-	    v.v.list[3].v.str = str_dup(reset_stream(tw->serr));
+	    v.v.list[3].v.str = str_from_stream(tw->serr);
 
 	    resume_task(tw->the_vm, v);
 	}

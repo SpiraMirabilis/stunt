@@ -48,7 +48,7 @@ struct fileio_file_type {
 
   const char* (*in_filter)(const char *data, int buflen);
 
-  const char* (*out_filter)(const char *data, int *buflen);
+  const char* (*out_filter)(StrView data, int *buflen);
 
 };
 
@@ -297,6 +297,14 @@ int file_verify_caller(Objid progr) {
   return db->is_wizard(progr);
 }
 
+/* A string argument as C text, for a path, a mode or a keyword.  Text
+ * with a NUL in it cannot be passed on as it is; it is replaced by text
+ * that every check in this file rejects.
+ */
+static const char *arg_text(Str s) {
+  return str_c_text(s) ? s.data() : "/../";
+}
+
 int file_verify_path(const char *pathname) {
   /*
 	*  A pathname is OK does not contain a
@@ -309,7 +317,7 @@ int file_verify_path(const char *pathname) {
   if((strlen(pathname) > 1) && (pathname[0] == '.') && (pathname[1] == '.'))
 		return 0;
 
-  if(strindex(pathname, strlen(pathname), "/.", 2, 0))
+  if(strindex(pathname, "/.", 0))
 		return 0;
   
   return 1;
@@ -392,8 +400,8 @@ bf_file_open(Var arglist, Byte next, void *vdata, Objid progr)
   package r;
   Var fhandle;
   const char *real_filename;
-  const char *filename = arglist.v.list[1].v.str.c_str();
-  const char *mode = arglist.v.list[2].v.str.c_str();
+  const char *filename = arg_text(arglist.v.list[1].v.str);
+  const char *mode = arg_text(arglist.v.list[2].v.str);
   const char *fmode;
   file_mode rmode;
   file_type type;
@@ -707,7 +715,7 @@ bf_file_writeline(Var arglist, Byte next, void *vdata, Objid progr)
 {
   package r;
   Var fhandle = arglist.v.list[1];  
-  const char *buffer = arglist.v.list[2].v.str.c_str();
+  Str buffer = arglist.v.list[2].v.str;
   const char *rawbuffer;
   file_mode mode;
   file_type type;
@@ -726,7 +734,8 @@ bf_file_writeline(Var arglist, Byte next, void *vdata, Objid progr)
 	 type = file_handle_type(fhandle);
 	 if((rawbuffer = (type->out_filter)(buffer, &len)) == NULL)
 		r = make_raise_pack(E_INVARG, "Invalid binary string", var_ref(fhandle));
-	 else if((fputs(rawbuffer, f) == EOF) || (fputc('\n', f) != '\n'))
+	 else if((len && fwrite(rawbuffer, sizeof(char), len, f) != (size_t) len)
+			|| (fputc('\n', f) != '\n'))
 		r = file_raise_errno(file_handle_name(fhandle));
 	 else {
 		  if(mode & FILE_O_FLUSH) {
@@ -809,7 +818,7 @@ bf_file_read(Var arglist, Byte next, void *vdata, Objid progr)
 		stream_add_string(str, (type->in_filter)(buffer, read));
 
 		rv.type = TYPE_STR;
-		rv.v.str = str_dup(reset_stream(str));					 
+		rv.v.str = str_from_stream(str);					 
 
 		r = make_var_pack(rv);
 	 }
@@ -855,7 +864,7 @@ bf_file_write(Var arglist, Byte next, void *vdata, Objid progr)
 {
   package r;
   Var fhandle = arglist.v.list[1], rv;  
-  const char *buffer = arglist.v.list[2].v.str.c_str();
+  Str buffer = arglist.v.list[2].v.str;
   const char *rawbuffer;
   file_mode mode;
   file_type type;
@@ -905,7 +914,7 @@ bf_file_seek(Var arglist, Byte next, void *vdata, Objid progr)
   package r;
   Var fhandle = arglist.v.list[1];
   int32 seek_to = arglist.v.list[2].v.num;
-  const char *whence = arglist.v.list[3].v.str.c_str();
+  const char *whence = arg_text(arglist.v.list[3].v.str);
   int whnce = 0, whence_ok = 1;
   FILE *f;
 
@@ -1006,7 +1015,7 @@ int file_stat(Objid progr, Var filespec, package *r, struct stat *buf) {
   if(!file_verify_caller(progr)) {
 	 *r = file_raise_notokcall("file_stat", progr);
   } else if (filespec.type == TYPE_STR) {
-	 const char *filename = filespec.v.str.c_str();
+	 const char *filename = arg_text(filespec.v.str);
 	 const char *real_filename;
 
 	 if((real_filename = file_resolve_path(filename)) == NULL) {
@@ -1251,7 +1260,7 @@ bf_file_list(Var arglist, Byte next, void *vdata, Objid progr)
      than the original scandir method.   -- AAB 06/03/97
    */
   package r;
-  const char *pathspec = arglist.v.list[1].v.str.c_str();
+  const char *pathspec = arg_text(arglist.v.list[1].v.str);
   const char *real_pathname;
   int	detailed = (arglist.v.list[0].v.num > 1
 						? is_true(arglist.v.list[2])
@@ -1322,7 +1331,7 @@ static package
 bf_file_mkdir(Var arglist, Byte next, void *vdata, Objid progr)
 {  
   package r;
-  const char *pathspec = arglist.v.list[1].v.str.c_str();
+  const char *pathspec = arg_text(arglist.v.list[1].v.str);
   const char *real_pathname;
 
   if(!file_verify_caller(progr)) {
@@ -1348,7 +1357,7 @@ static package
 bf_file_rmdir(Var arglist, Byte next, void *vdata, Objid progr)
 {  
   package r;
-  const char *pathspec = arglist.v.list[1].v.str.c_str();
+  const char *pathspec = arg_text(arglist.v.list[1].v.str);
   const char *real_pathname;
 
   if(!file_verify_caller(progr)) {
@@ -1374,7 +1383,7 @@ static package
 bf_file_remove(Var arglist, Byte next, void *vdata, Objid progr)
 {  
   package r;
-  const char *pathspec = arglist.v.list[1].v.str.c_str();
+  const char *pathspec = arg_text(arglist.v.list[1].v.str);
   const char *real_pathname;
 
   if(!file_verify_caller(progr)) {
@@ -1399,8 +1408,8 @@ static package
 bf_file_rename(Var arglist, Byte next, void *vdata, Objid progr)
 {  
   package r;
-  const char *fromspec = arglist.v.list[1].v.str.c_str();
-  const char *tospec = arglist.v.list[2].v.str.c_str();
+  const char *fromspec = arg_text(arglist.v.list[1].v.str);
+  const char *tospec = arg_text(arglist.v.list[2].v.str);
   char *real_fromspec = NULL;
   const char *real_tospec;
   
@@ -1454,8 +1463,8 @@ static package
 bf_file_chmod(Var arglist, Byte next, void *vdata, Objid progr)
 {  
   package r;
-  const char *pathspec = arglist.v.list[1].v.str.c_str();
-  const char *modespec = arglist.v.list[2].v.str.c_str();
+  const char *pathspec = arg_text(arglist.v.list[1].v.str);
+  const char *modespec = arg_text(arglist.v.list[2].v.str);
   mode_t newmode;
   const char *real_filename;
 

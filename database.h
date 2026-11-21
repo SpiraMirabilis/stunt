@@ -452,7 +452,7 @@ public:
 				 * zero or more elements of `db_prop_flag'.
 				 */
 
-    virtual int rename_propdef(Var obj, const char *old,
+    virtual int rename_propdef(Var obj, StrView old,
     			     Str _new) = 0;
 				/* Returns true (and actually renames the
 				 * propdef on OBJ) iff (1) a propdef with the
@@ -464,7 +464,7 @@ public:
 				 * this is a no-op that returns true.
 				 */
 
-    virtual int delete_propdef(Var, const char *) = 0;
+    virtual int delete_propdef(Var, StrView ) = 0;
 				/* Returns true iff a propdef with the given
 				 * name existed on the object (i.e., was there
 				 * to be deleted).
@@ -488,7 +488,7 @@ public:
 				 * garbage collector.
 				 */
 
-    virtual std::optional<PropRef> find_property(Var obj, const char *name,
+    virtual std::optional<PropRef> find_property(Var obj, StrView name,
 						 Var * value) = 0;
 				/* Returns a reference to the named property of
 				 * the given object.  If `value' is non-null,
@@ -569,7 +569,7 @@ public:
 				 */
 
     virtual std::optional<VerbRef> find_command_verb(Objid oid,
-						      const char *verb,
+						      StrView verb,
 						      db_arg_spec dobj,
 						      unsigned prep,
 						      db_arg_spec iobj) = 0;
@@ -584,7 +584,7 @@ public:
 				 */
 
     virtual std::optional<VerbRef> find_callable_verb(Var recv,
-						       const char *verb) = 0;
+						       StrView verb) = 0;
 				/* Returns a reference to the first verb found
 				 * defined on OID or one of its ancestors with
 				 * a name matching VERB (and, for now, the
@@ -593,7 +593,7 @@ public:
 				 */
 
     virtual std::optional<VerbRef> find_defined_verb(Var obj,
-						      const char *verb,
+						      StrView verb,
 						      int allow_numbers) = 0;
 				/* Returns a reference to the first verb found
 				 * defined on OBJ with a name matching VERB

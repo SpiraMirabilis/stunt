@@ -79,7 +79,7 @@ network_listen(network_listener nl)
 }
 
 int
-network_send_line(network_handle nh, const char *line, int flush_ok)
+network_send_line(network_handle nh, StrView line, int flush_ok)
 {
     printf("%s\n", line);
     fflush(stdout);

@@ -22,6 +22,6 @@ extern void str_intern_close(void);
 
 /* Make an immutable copy of s.  If there's an intern table open,
    possibly share storage. */
-extern Str str_intern(const char *s);
+extern Str str_intern(StrView s);
 
 #endif

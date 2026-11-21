@@ -63,7 +63,7 @@ bf_encode_base64(Var arglist, Byte next, void *vdata, Objid progr)
     int len;
     const char *in;
 
-    in = binary_to_raw_bytes(arglist.v.list[1].v.str.c_str(), &len);
+    in = binary_to_raw_bytes(arglist.v.list[1].v.str, &len);
 
     if (!in) {
 	const package pack = make_raise_pack(E_INVARG, "Invalid binary string", var_ref(arglist.v.list[1]));
@@ -110,7 +110,7 @@ bf_encode_base64(Var arglist, Byte next, void *vdata, Objid progr)
     Var ret;
 
     ret.type = TYPE_STR;
-    ret.v.str = str_dup(buffer.str().c_str());
+    ret.v.str = str_new(buffer.str().data(), buffer.str().size());
 
     free_var(arglist);
 
@@ -166,7 +166,7 @@ bf_decode_base64(Var arglist, Byte next, void *vdata, Objid progr)
     unsigned int len;
     const char *in;
 
-    in = arglist.v.list[1].v.str.c_str();
+    in = arglist.v.list[1].v.str.data();
     len = arglist.v.list[1].v.str.bytes();
 
     int i, pad = 0;

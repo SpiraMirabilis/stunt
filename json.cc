@@ -249,22 +249,16 @@ json_handle_string(void *ctx, const unsigned char *stringVal, unsigned int strin
 	    }
 	case TYPE_STR:
 	    {
-		char temp[len + 1];
-		strncpy(temp, val, len);
-		temp[len] = '\0';
 		v.type = TYPE_STR;
-		v.v.str = str_dup(temp);
+		v.v.str = str_new(val, len);
 		break;
 	    }
 	default:
 	    panic("Unsupported type in json_handle_string()");
 	}
     } else {
-	char temp[len + 1];
-	strncpy(temp, val, len);
-	temp[len] = '\0';
 	v.type = TYPE_STR;
-	v.v.str = str_dup(temp);
+	v.v.str = str_new(val, len);
     }
 
     PUSH(pctx->top, v);
@@ -340,12 +334,16 @@ generate_key(yajl_gen g, Var v, void *ctx)
 	}
     case TYPE_STR:
 	{
-	    const char *tmp = v.v.str.c_str();
-	    size_t len = strlen(tmp);
+	    const char *tmp = v.v.str.data();
+	    size_t len = v.v.str.bytes();
+	    size_t full = len;
 	    if (MODE_EMBEDDED_TYPES == gctx->mode)
-		if (TYPE_NONE != valid_type(&tmp, &len))
+		if (TYPE_NONE != valid_type(&tmp, &len)) {
+		    /* looks like a typed value: mark it as a string */
 		    tmp = append_type(tmp, v.type);
-	    return yajl_gen_string(g, (const unsigned char *)tmp, strlen(tmp));
+		    full = strlen(tmp);
+		}
+	    return yajl_gen_string(g, (const unsigned char *)tmp, full);
 	}
     default:
 	panic("Unsupported type in generate_key()");
@@ -410,12 +408,16 @@ generate(yajl_gen g, Var v, void *ctx)
 	}
     case TYPE_STR:
 	{
-	    const char *tmp = v.v.str.c_str();
-	    size_t len = strlen(tmp);
+	    const char *tmp = v.v.str.data();
+	    size_t len = v.v.str.bytes();
+	    size_t full = len;
 	    if (MODE_EMBEDDED_TYPES == gctx->mode)
-		if (TYPE_NONE != valid_type(&tmp, &len))
+		if (TYPE_NONE != valid_type(&tmp, &len)) {
+		    /* looks like a typed value: mark it as a string */
 		    tmp = append_type(tmp, v.type);
-	    return yajl_gen_string(g, (const unsigned char *)tmp, strlen(tmp));
+		    full = strlen(tmp);
+		}
+	    return yajl_gen_string(g, (const unsigned char *)tmp, full);
 	}
     case TYPE_MAP:
 	{
@@ -462,17 +464,17 @@ bf_parse_json(Var arglist, Byte next, void *vdata, Objid progr)
     pctx.stack.v.v.num = 0;
     pctx.mode = MODE_COMMON_SUBSET;
 
-    const char *str = arglist.v.list[1].v.str.c_str();
-    size_t len = strlen(str);
+    const char *str = arglist.v.list[1].v.str.data();
+    size_t len = arglist.v.list[1].v.str.bytes();
 
     package pack;
 
     int done = 0;
 
     if (1 < arglist.v.list[0].v.num) {
-	if (!mystrcasecmp(arglist.v.list[2].v.str.c_str(), "common-subset")) {
+	if (str_caseeq(arglist.v.list[2].v.str, "common-subset")) {
 	    pctx.mode = MODE_COMMON_SUBSET;
-	} else if (!mystrcasecmp(arglist.v.list[2].v.str.c_str(), "embedded-types")) {
+	} else if (str_caseeq(arglist.v.list[2].v.str, "embedded-types")) {
 	    pctx.mode = MODE_EMBEDDED_TYPES;
 	} else {
 	    free_var(arglist);
@@ -531,9 +533,9 @@ bf_generate_json(Var arglist, Byte next, void *vdata, Objid progr)
     package pack;
 
     if (1 < arglist.v.list[0].v.num) {
-	if (!mystrcasecmp(arglist.v.list[2].v.str.c_str(), "common-subset")) {
+	if (str_caseeq(arglist.v.list[2].v.str, "common-subset")) {
 	    gctx.mode = MODE_COMMON_SUBSET;
-	} else if (!mystrcasecmp(arglist.v.list[2].v.str.c_str(), "embedded-types")) {
+	} else if (str_caseeq(arglist.v.list[2].v.str, "embedded-types")) {
 	    gctx.mode = MODE_EMBEDDED_TYPES;
 	} else {
 	    free_var(arglist);

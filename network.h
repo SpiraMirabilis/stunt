@@ -93,7 +93,7 @@ extern int network_listen(network_listener nl);
 				 * returning true iff this is now possible.
 				 */
 
-extern int network_send_line(network_handle nh, const char *line,
+extern int network_send_line(network_handle nh, StrView line,
 			     int flush_ok);
 				/* The given line should be queued for output
 				 * on the specified connection.  'line' does

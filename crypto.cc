@@ -231,10 +231,16 @@ bf_salt(Var arglist, Byte next, void *vdata, Objid progr)
     Var r;
     package p;
 
-    const char *prefix = arglist.v.list[1].v.str.c_str();
+    /* the prefix goes to C code as text */
+    const char *prefix = str_c_text(arglist.v.list[1].v.str);
     size_t prefix_length = arglist.v.list[1].v.str.bytes();
-    const char *input = arglist.v.list[2].v.str.c_str();
-    size_t input_length = arglist.v.list[2].v.str.bytes();
+    Str input = arglist.v.list[2].v.str;
+
+    if (!prefix) {
+	p = make_raise_pack(E_INVARG, "Invalid prefix", var_ref(arglist.v.list[1]));
+	free_var(arglist);
+	return p;
+    }
 
     const char *rest;
     size_t rest_length;
@@ -319,8 +325,17 @@ bf_crypt(Var arglist, Byte next, void *vdata, Objid progr)
 	salt = temp;
 	salt_length = 2;
     } else {
-	salt = arglist.v.list[2].v.str.c_str();
+	salt = arglist.v.list[2].v.str.data();
 	salt_length = arglist.v.list[2].v.str.bytes();
+    }
+
+    /* crypt() takes C text: a NUL in the string or the salt would
+     * silently end it there.
+     */
+    if (!str_c_text(arglist.v.list[1].v.str)
+	|| memchr(salt, '\0', salt_length)) {
+	free_var(arglist);
+	return make_error_pack(E_INVARG);
     }
 
     const char *rest;
@@ -349,7 +364,7 @@ bf_crypt(Var arglist, Byte next, void *vdata, Objid progr)
 	errno = 0;
 
 	char output[64];
-	char *ret = _crypt_blowfish_rn(arglist.v.list[1].v.str.c_str(), salt, output, sizeof(output));
+	char *ret = _crypt_blowfish_rn(arglist.v.list[1].v.str.data(), salt, output, sizeof(output));
 
 	if (errno) {
 	    free_var(arglist);
@@ -362,7 +377,7 @@ bf_crypt(Var arglist, Byte next, void *vdata, Objid progr)
     else {
 #if HAVE_CRYPT
 	r.type = TYPE_STR;
-	r.v.str = str_dup(crypt(arglist.v.list[1].v.str.c_str(), salt));
+	r.v.str = str_dup(crypt(arglist.v.list[1].v.str.data(), salt));
 #else
 	r.type = TYPE_STR;
 	r.v.str = str_ref(arglist.v.list[1].v.str);
@@ -391,12 +406,12 @@ bf_string_hash(Var arglist, Byte next, void *vdata, Objid progr)
 {
     Var r;
     int nargs = arglist.v.list[0].v.num;
-    const char *str = arglist.v.list[1].v.str.c_str();
-    const char *algo = (1 < nargs) ? arglist.v.list[2].v.str.c_str() : "sha256";
+    const char *str = arglist.v.list[1].v.str.data();
+    StrView algo = (1 < nargs) ? StrView(arglist.v.list[2].v.str) : StrView("sha256");
     int binary = (2 < nargs) ? is_true(arglist.v.list[3]) : 0;
 
 #define CASE(op, temp)							\
-    op (!mystrcasecmp(#temp, algo)) {					\
+    op (str_caseeq(#temp, algo)) {					\
         r.type = TYPE_STR;						\
         r.v.str = temp##_hash_bytes(str, arglist.v.list[1].v.str.bytes(), binary);	\
     }
@@ -429,12 +444,12 @@ bf_binary_hash(Var arglist, Byte next, void *vdata, Objid progr)
 	Var r;
 	int length;
 	int nargs = arglist.v.list[0].v.num;
-	const char *bytes = binary_to_raw_bytes(arglist.v.list[1].v.str.c_str(), &length);
-	const char *algo = (1 < nargs) ? arglist.v.list[2].v.str.c_str() : "sha256";
+	const char *bytes = binary_to_raw_bytes(arglist.v.list[1].v.str, &length);
+	StrView algo = (1 < nargs) ? StrView(arglist.v.list[2].v.str) : StrView("sha256");
 	int binary = (2 < nargs) ? is_true(arglist.v.list[3]) : 0;
 
 #define CASE(op, temp)							\
-	op (!mystrcasecmp(#temp, algo)) {				\
+	op (str_caseeq(#temp, algo)) {				\
 	    r.type = TYPE_STR;						\
 	    r.v.str = temp##_hash_bytes(bytes, length, binary);		\
 	    p = make_var_pack(r);					\
@@ -476,13 +491,13 @@ bf_value_hash(Var arglist, Byte next, void *vdata, Objid progr)
     try {
 	Var r;
 	int nargs = arglist.v.list[0].v.num;
-	const char *algo = (1 < nargs) ? arglist.v.list[2].v.str.c_str() : "sha256";
+	StrView algo = (1 < nargs) ? StrView(arglist.v.list[2].v.str) : StrView("sha256");
 	int binary = (2 < nargs) ? is_true(arglist.v.list[3]) : 0;
 
 	unparse_value(s, arglist.v.list[1]);
 
 #define CASE(op, temp)									\
-	op (!mystrcasecmp(#temp, algo)) {						\
+	op (str_caseeq(#temp, algo)) {						\
 	    r.type = TYPE_STR;								\
 	    r.v.str = temp##_hash_bytes(stream_contents(s), stream_length(s), binary);	\
 	    p = make_var_pack(r);							\
@@ -523,14 +538,14 @@ bf_string_hmac(Var arglist, Byte next, void *vdata, Objid progr)
 	Var r;
 
 	int nargs = arglist.v.list[0].v.num;
-	const char *algo = (2 < nargs) ? arglist.v.list[3].v.str.c_str() : "sha256";
+	StrView algo = (2 < nargs) ? StrView(arglist.v.list[3].v.str) : StrView("sha256");
 	int binary = (3 < nargs) ? is_true(arglist.v.list[4]) : 0;
 
-	const char *str = arglist.v.list[1].v.str.c_str();
+	const char *str = arglist.v.list[1].v.str.data();
 	int str_length = arglist.v.list[1].v.str.bytes();
 
 	int key_length;
-	const char *key = binary_to_raw_bytes(arglist.v.list[2].v.str.c_str(), &key_length);
+	const char *key = binary_to_raw_bytes(arglist.v.list[2].v.str, &key_length);
 
 	if (!key) {
 	    p = make_error_pack(E_INVARG);
@@ -541,7 +556,7 @@ bf_string_hmac(Var arglist, Byte next, void *vdata, Objid progr)
 	    key = key_new;
 
 #define CASE(op, temp)										\
-	    op (!mystrcasecmp(#temp, algo)) {							\
+	    op (str_caseeq(#temp, algo)) {							\
 		r.type = TYPE_STR;								\
 		r.v.str = hmac_##temp##_bytes(str, str_length, key, key_length, binary);	\
 		p = make_var_pack(r);								\
@@ -579,11 +594,11 @@ bf_binary_hmac(Var arglist, Byte next, void *vdata, Objid progr)
 	Var r;
 
 	int nargs = arglist.v.list[0].v.num;
-	const char *algo = (2 < nargs) ? arglist.v.list[3].v.str.c_str() : "sha256";
+	StrView algo = (2 < nargs) ? StrView(arglist.v.list[3].v.str) : StrView("sha256");
 	int binary = (3 < nargs) ? is_true(arglist.v.list[4]) : 0;
 
 	int bytes_length;
-	const char *bytes = binary_to_raw_bytes(arglist.v.list[1].v.str.c_str(), &bytes_length);
+	const char *bytes = binary_to_raw_bytes(arglist.v.list[1].v.str, &bytes_length);
 
 	if (!bytes) {
 	    p = make_error_pack(E_INVARG);
@@ -594,7 +609,7 @@ bf_binary_hmac(Var arglist, Byte next, void *vdata, Objid progr)
 	    bytes = bytes_new;
 
 	    int key_length;
-	    const char *key = binary_to_raw_bytes(arglist.v.list[2].v.str.c_str(), &key_length);
+	    const char *key = binary_to_raw_bytes(arglist.v.list[2].v.str, &key_length);
 
 	    if (!key) {
 		free((void *) bytes);
@@ -606,7 +621,7 @@ bf_binary_hmac(Var arglist, Byte next, void *vdata, Objid progr)
 		key = key_new;
 
 #define CASE(op, temp)											\
-		op (!mystrcasecmp(#temp, algo)) {							\
+		op (str_caseeq(#temp, algo)) {							\
 		    r.type = TYPE_STR;									\
 		    r.v.str = hmac_##temp##_bytes(bytes, bytes_length, key, key_length, binary);	\
 		    p = make_var_pack(r);								\
@@ -646,7 +661,7 @@ bf_value_hmac(Var arglist, Byte next, void *vdata, Objid progr)
 	Var r;
 
 	int nargs = arglist.v.list[0].v.num;
-	const char *algo = (2 < nargs) ? arglist.v.list[3].v.str.c_str() : "sha256";
+	StrView algo = (2 < nargs) ? StrView(arglist.v.list[3].v.str) : StrView("sha256");
 	int binary = (3 < nargs) ? is_true(arglist.v.list[4]) : 0;
 
 	unparse_value(s, arglist.v.list[1]);
@@ -654,7 +669,7 @@ bf_value_hmac(Var arglist, Byte next, void *vdata, Objid progr)
 	int lit_length = stream_length(s);
 
 	int key_length;
-	const char *key = binary_to_raw_bytes(arglist.v.list[2].v.str.c_str(), &key_length);
+	const char *key = binary_to_raw_bytes(arglist.v.list[2].v.str, &key_length);
 
 	if (!key) {
 	    p = make_error_pack(E_INVARG);
@@ -665,7 +680,7 @@ bf_value_hmac(Var arglist, Byte next, void *vdata, Objid progr)
 	    key = key_new;
 
 #define CASE(op, temp)										\
-	    op (!mystrcasecmp(#temp, algo)) {							\
+	    op (str_caseeq(#temp, algo)) {							\
 		r.type = TYPE_STR;								\
 		r.v.str = hmac_##temp##_bytes(lit, lit_length, key, key_length, binary);	\
 		p = make_var_pack(r);								\

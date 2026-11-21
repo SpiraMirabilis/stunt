@@ -117,7 +117,7 @@ register_common(const char *name, int minargs, int maxargs, bf_type func,
     stream_printf(s, "protect_%s", name);
     bf_table[top_bf_table].protect_str = strdup(reset_stream(s));
     stream_printf(s, "bf_%s", name);
-    bf_table[top_bf_table].verb_str = str_dup(reset_stream(s));
+    bf_table[top_bf_table].verb_str = str_from_stream(s);
     bf_table[top_bf_table].minargs = minargs;
     bf_table[top_bf_table].maxargs = maxargs;
     bf_table[top_bf_table].func = func;
@@ -173,16 +173,16 @@ name_func_by_num(unsigned n)
     if (n >= top_bf_table)
 	return func_not_found_msg;
     else
-	return bf_table[n].name.c_str();
+	return bf_table[n].name.data();
 }
 
 unsigned
-number_func_by_name(const char *name)
+number_func_by_name(StrView name)
 {				/* used by parser only */
     unsigned i;
 
     for (i = 0; i < top_bf_table; i++)
-	if (!mystrcasecmp(name, bf_table[i].name.c_str()))
+	if (str_caseeq(name, bf_table[i].name))
 	    return i;
 
     return FUNC_NOT_FOUND;
@@ -293,7 +293,7 @@ read_bi_func_data(DbReader& r, Byte f_id, void **bi_func_state, Byte * bi_func_p
 	*bi_func_state = (*(bf_table[f_id].read)) (r);
 	if (*bi_func_state == 0) {
 	    errlog("READ_BI_FUNC_DATA: Can't read data for %s()\n",
-		   bf_table[f_id].name.c_str());
+		   bf_table[f_id].name.c_trunc());
 	    return 0;
 	}
     } else {
@@ -302,9 +302,9 @@ read_bi_func_data(DbReader& r, Byte f_id, void **bi_func_state, Byte * bi_func_p
 	 * bug described in the Version 1.8.0p4 entry in ChangeLog.txt.
 	 */
 	if (*bi_func_pc == 2 && r.version() == DBV_Float
-	    && strcmp(bf_table[f_id].name.c_str(), "eval") != 0) {
+	    && !str_eq(bf_table[f_id].name, "eval")) {
 	    oklog("LOADING: Warning: patching bogus return to `%s()'\n",
-		  bf_table[f_id].name.c_str());
+		  bf_table[f_id].name.c_trunc());
 	    oklog("         (See 1.8.0p4 ChangeLog.txt entry for details.)\n");
 	    *bi_func_pc = 0;
 	}
@@ -424,7 +424,7 @@ bf_function_info(Var arglist, Byte next, void *vdata, Objid progr)
     unsigned int i;
 
     if (arglist.v.list[0].v.num == 1) {
-	i = number_func_by_name(arglist.v.list[1].v.str.c_str());
+	i = number_func_by_name(arglist.v.list[1].v.str);
 	if (i == FUNC_NOT_FOUND) {
 	    free_var(arglist);
 	    return make_error_pack(E_INVARG);

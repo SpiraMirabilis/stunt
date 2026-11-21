@@ -22,6 +22,8 @@
 #include <assert.h>
 #include <ctype.h>
 
+#include <string>
+
 #include "my-stdlib.h"
 #include "my-string.h"
 
@@ -126,14 +128,14 @@ FlatFileDatabase::add_verb(Var obj, Str vnames, Objid owner, unsigned flags,
 }
 
 int
-FlatFileDatabase::find_verbdef_by_name(Object * o, const char *vname, int check_x_bit)
+FlatFileDatabase::find_verbdef_by_name(Object * o, StrView vname, int check_x_bit)
 {
     int i;
 
     for (i = 0; i < o->nverbdefs; i++) {
 	Verbdef *v = &o->verbdefs[i];
 
-	if (verbcasecmp(v->name.c_str(), vname)
+	if (verbcasecmp(v->name, vname)
 	    && (!check_x_bit || (v->perms & VF_EXEC)))
 	    return i;
     }
@@ -185,7 +187,7 @@ FlatFileDatabase::delete_verb(const VerbRef& vr)
 }
 
 std::optional<VerbRef>
-FlatFileDatabase::find_command_verb(Objid oid, const char *verb,
+FlatFileDatabase::find_command_verb(Objid oid, StrView verb,
 		     db_arg_spec dobj, unsigned prep, db_arg_spec iobj)
 {
     Object *o;
@@ -202,7 +204,7 @@ FlatFileDatabase::find_command_verb(Objid oid, const char *verb,
 	    db_arg_spec vdobj = (db_arg_spec)((v->perms >> DOBJSHIFT) & OBJMASK);
 	    db_arg_spec viobj = (db_arg_spec)((v->perms >> IOBJSHIFT) & OBJMASK);
 
-	    if (verbcasecmp(v->name.c_str(), verb)
+	    if (verbcasecmp(v->name, verb)
 		&& (vdobj == ASPEC_ANY || vdobj == dobj)
 		&& (v->prep == PREP_ANY || v->prep == prep)
 		&& (viobj == ASPEC_ANY || viobj == iobj)) {
@@ -328,7 +330,7 @@ FlatFileDatabase::log_cache_stats(void)
  * `data.index' the verb's position; otherwise `data.index' is -1.
  */
 FlatFileDatabase::verbdef_definer_data
-FlatFileDatabase::find_callable_verbdef(Object *start, const char *verb)
+FlatFileDatabase::find_callable_verbdef(Object *start, StrView verb)
 {
     Object *o = NULL;
     int index;
@@ -371,7 +373,7 @@ FlatFileDatabase::find_callable_verbdef(Object *start, const char *verb)
 
 /* does NOT consume `recv' and `verb' */
 std::optional<VerbRef>
-FlatFileDatabase::find_callable_verb(Var recv, const char *verb)
+FlatFileDatabase::find_callable_verb(Var recv, StrView verb)
 {
     if (!recv.is_object())
 	panic("DB_FIND_CALLABLE_VERB: Not an object!");
@@ -431,7 +433,7 @@ FlatFileDatabase::find_callable_verb(Var recv, const char *verb)
 
 	for (vc = vc_table[bucket]; vc; vc = vc->next) {
 	    if (hash == vc->hash
-		&& o == vc->object && !mystrcasecmp(verb, vc->verbname.c_str())) {
+		&& o == vc->object && str_caseeq(verb, vc->verbname)) {
 		/* we haaave a winnaaah */
 		if (vc->index >= 0) {
 		    verbcache_hit++;
@@ -457,7 +459,7 @@ FlatFileDatabase::find_callable_verb(Var recv, const char *verb)
 
 	new_vc->hash = hash;
 	new_vc->object = o;
-	new_vc->verbname = str_dup(verb);
+	new_vc->verbname = str_new(verb);
 	new_vc->definer = NULL;
 	new_vc->index = -1;
 	new_vc->next = vc_table[bucket];
@@ -485,19 +487,22 @@ FlatFileDatabase::find_callable_verb(Var recv, const char *verb)
 }
 
 std::optional<VerbRef>
-FlatFileDatabase::find_defined_verb(Var obj, const char *vname, int allow_numbers)
+FlatFileDatabase::find_defined_verb(Var obj, StrView vname, int allow_numbers)
 {
     Object *o = priv_dereference(obj);
     char *p;
     int num, i;
 
-    if (!allow_numbers ||
-	(num = strtol(vname, &p, 10),
-	 (isspace(*vname) || *p != '\0')))
+    /* a verb may be named by its number, written with nothing else */
+    std::string text(vname.p, vname.len);
+
+    if (!allow_numbers || vname.has_nul() ||
+	(num = strtol(text.c_str(), &p, 10),
+	 (isspace((unsigned char) text[0]) || *p != '\0')))
 	num = -1;
 
     for (i = 0; i < o->nverbdefs; i++)
-	if (i == num || verbcasecmp(o->verbdefs[i].name.c_str(), vname))
+	if (i == num || verbcasecmp(o->verbdefs[i].name, vname))
 	    return make_verb_ref(o, i);
 
     return std::nullopt;

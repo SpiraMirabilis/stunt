@@ -835,6 +835,110 @@ lex_ungetc(int c)
     unget_buffer[unget_count++] = c;
 }
 
+static Stream  *token_stream = 0;
+
+static int
+hex_digit(int c)
+{
+    return c >= '0' && c <= '9' ? c - '0'
+	 : c >= 'a' && c <= 'f' ? c - 'a' + 10
+	 : c >= 'A' && c <= 'F' ? c - 'A' + 10
+	 : -1;
+}
+
+/* Adds the character with code CP to the token, as UTF-8. */
+static void
+lex_add_char_code(unsigned cp)
+{
+    if (cp < 0x80)
+	stream_add_char(token_stream, cp);
+    else if (cp < 0x800) {
+	stream_add_char(token_stream, 0xC0 | (cp >> 6));
+	stream_add_char(token_stream, 0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+	stream_add_char(token_stream, 0xE0 | (cp >> 12));
+	stream_add_char(token_stream, 0x80 | ((cp >> 6) & 0x3F));
+	stream_add_char(token_stream, 0x80 | (cp & 0x3F));
+    } else {
+	stream_add_char(token_stream, 0xF0 | (cp >> 18));
+	stream_add_char(token_stream, 0x80 | ((cp >> 12) & 0x3F));
+	stream_add_char(token_stream, 0x80 | ((cp >> 6) & 0x3F));
+	stream_add_char(token_stream, 0x80 | (cp & 0x3F));
+    }
+}
+
+/* Handles the character C after a backslash in a string literal, if it
+ * starts one of these escapes:
+ *   \n \r \t \e \0     newline, return, tab, escape, NUL
+ *   \xHH               the character with that code (two hex digits)
+ *   \u{H...}           the character with that code (one to six digits)
+ * Returns true if it did.  Any other character stands for itself, as it
+ * always has (`\"' and `\\' in particular).
+ */
+static int
+lex_string_escape(int c)
+{
+    switch (c) {
+    case 'n':
+	stream_add_char(token_stream, '\n');
+	return 1;
+    case 'r':
+	stream_add_char(token_stream, '\r');
+	return 1;
+    case 't':
+	stream_add_char(token_stream, '\t');
+	return 1;
+    case 'e':
+	stream_add_char(token_stream, 0x1B);
+	return 1;
+    case '0':
+	stream_add_char(token_stream, '\0');
+	return 1;
+    case 'x':
+	{
+	    int c1 = lex_getc();
+	    int h1 = hex_digit(c1);
+	    int c2 = h1 >= 0 ? lex_getc() : EOF;
+	    int h2 = h1 >= 0 ? hex_digit(c2) : -1;
+
+	    if (h2 < 0) {
+		yyerror("Invalid \\x escape in string: expected two "
+			"hexadecimal digits");
+		if (h1 >= 0)
+		    lex_ungetc(c2);
+		else
+		    lex_ungetc(c1);
+	    } else
+		lex_add_char_code(h1 * 16 + h2);
+	    return 1;
+	}
+    case 'u':
+	{
+	    unsigned cp = 0;
+	    int digits = 0;
+	    int d = lex_getc();
+
+	    if (d == '{') {
+		while (hex_digit(d = lex_getc()) >= 0 && digits < 7) {
+		    cp = cp * 16 + hex_digit(d);
+		    digits++;
+		}
+	    }
+	    if (d != '}' || digits < 1 || digits > 6 || cp > 0x10FFFF
+		|| (cp >= 0xD800 && cp <= 0xDFFF)) {
+		yyerror("Invalid \\u escape in string: expected \\u{...} "
+			"with the hexadecimal code of a character");
+		if (d != '}')
+		    lex_ungetc(d);
+	    } else
+		lex_add_char_code(cp);
+	    return 1;
+	}
+    default:
+	return 0;
+    }
+}
+
 static int
 follow(int expect, int ifyes, int ifno)     /* look ahead for >=, etc. */
 {
@@ -858,7 +962,6 @@ check_two_dots(void)     /* look ahead for .. but don't consume */
     return c1 == '.' && c2 == '.';
 }
 
-static Stream  *token_stream = 0;
 
 static int
 yylex(void)
@@ -1022,15 +1125,22 @@ start_over:
 	    c = lex_getc();
 	    if (c == '"')
 		break;
-	    if (c == '\\')
+	    if (c == '\\') {
 		c = lex_getc();
+		if (c != '\n' && c != EOF && lex_string_escape(c))
+		    continue;
+	    }
 	    if (c == '\n' || c == EOF) {
 		yyerror("Missing quote");
 		break;
 	    }
 	    stream_add_char(token_stream, c);
 	}
-	yylval.string = alloc_string(reset_stream(token_stream));
+	{
+	    int len = stream_length(token_stream);
+
+	    yylval.string = alloc_string(reset_stream(token_stream), len);
+	}
 	return tSTRING;
     }
 
@@ -1244,15 +1354,15 @@ parse_program(DB_Version version, Parser_Client c, void *data)
 	    for (i = first_user_slot(version); i < local_names->size; i++) {
 		Str	name = local_names->names[i];
 	    
-		if (find_keyword(name.c_str())) { /* Got one... */
-		    stream_add_string(token_stream, name.c_str());
+		if (find_keyword(name.data())) { /* Got one... */
+		    stream_add_str(token_stream, name);
 		    do {
 			stream_add_char(token_stream, '_');
 		    } while (find_name(local_names,
 				       stream_contents(token_stream)) >= 0);
 		    free_str(name);
 		    local_names->names[i] =
-			str_dup(reset_stream(token_stream));
+			str_from_stream(token_stream);
 		}
 	    }
 	}
@@ -1299,13 +1409,15 @@ my_getc(void *data)
     code = state->code;
     if (task_timed_out  ||  state->cur_string > code.v.list[0].v.num)
 	return EOF;
-    else if (!(c = code.v.list[state->cur_string].v.str.c_str()[state->cur_char])) {
+    else if (state->cur_char
+	     >= code.v.list[state->cur_string].v.str.bytes()) {
 	state->cur_string++;
 	state->cur_char = 0;
 	return '\n';
     } else {
-	state->cur_char++;
-	return c;
+	/* as an unsigned char: byte 0xFF is not EOF */
+	c = code.v.list[state->cur_string].v.str.data()[state->cur_char++];
+	return (unsigned char) c;
     }
 }
 

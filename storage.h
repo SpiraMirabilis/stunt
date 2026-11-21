@@ -18,6 +18,8 @@
 #ifndef Storage_h
 #define Storage_h 1
 
+#include <string>
+
 #include "my-string.h"
 
 #include "options.h"
@@ -139,8 +141,11 @@ struct Str {
     /* The length in bytes. */
     int bytes() const { return ((const int *) p)[-2]; }
 
-    /* The string as C text.  Stops at an embedded NUL. */
-    const char *c_str() const { return p; }
+    /* The string as C text, cut at the first NUL if it contains one.
+     * For log lines and messages only; anything that acts on the text
+     * uses `data()' and `bytes()', or `str_c_text()'.
+     */
+    const char *c_trunc() const { return p; }
 
     bool is_null() const { return p == 0; }
 
@@ -150,6 +155,34 @@ struct Str {
     static Str null() { Str s; s.p = 0; return s; }
 };
 
+/* Borrowed character data: a pointer and a length in bytes, valid only
+ * as long as whatever it was made from.  Functions that only read a
+ * string take a `StrView', so they accept a `Str', a C string or part of
+ * either.  The data need not be followed by a NUL.
+ */
+struct StrView {
+    const char *p;
+    int len;
+
+    StrView(Str s) : p(s.p), len(s.p ? s.bytes() : 0) {}
+    StrView(const char *cstr) : p(cstr), len(cstr ? (int) strlen(cstr) : 0) {}
+    StrView(const char *ptr, int length) : p(ptr), len(length) {}
+    StrView(const std::string& s) : p(s.data()), len((int) s.size()) {}
+
+    const char *data() const { return p; }
+    int bytes() const { return len; }
+    bool has_nul() const { return len > 0 && memchr(p, '\0', len) != 0; }
+};
+
+/* The string as C text for a C interface that cannot take a NUL: null if
+ * the string contains one.  The result lives as long as the string.
+ */
+static inline const char *
+str_c_text(Str s)
+{
+    return memchr(s.p, '\0', s.bytes()) ? 0 : s.p;
+}
+
 /* A new string holding a copy of the C string `s'.  A null pointer gives
  * the empty string.
  */
@@ -157,6 +190,11 @@ extern Str str_dup(const char *s);
 
 /* A new string holding a copy of `len' bytes at `p'. */
 extern Str str_new(const char *p, int len);
+static inline Str
+str_new(StrView v)
+{
+    return str_new(v.p, v.len);
+}
 
 /* Building a string in place: `str_alloc(len)' returns an uninitialized
  * buffer for `len' bytes, already NUL-terminated at `[len]'.  Fill it,

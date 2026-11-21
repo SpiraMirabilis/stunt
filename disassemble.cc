@@ -204,7 +204,7 @@ disassemble(Program * prog, Printer p, void *data)
     Str *names = prog->var_names;
     unsigned tmp, num_names = prog->num_var_names;
 #   define NAMES(i)	(tmp = i,					\
-			 tmp < num_names ? names[tmp].c_str()			\
+			 tmp < num_names ? names[tmp].c_trunc()			\
 					 : "*** Unknown variable ***")
     Var *literals = prog->literals;
 
@@ -377,7 +377,7 @@ disassemble(Program * prog, Printer p, void *data)
 			    break;
 			case TYPE_STR:
 			    stream_add_string(insn, " \"");
-			    for (ptr = v.v.str.c_str(); *ptr; ptr++) {
+			    for (ptr = v.v.str.data(); ptr < v.v.str.data() + v.v.str.bytes(); ptr++) {
 				if (*ptr == '"' || *ptr == '\\')
 				    stream_add_char(insn, '\\');
 				stream_add_char(insn, *ptr);

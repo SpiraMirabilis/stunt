@@ -21,6 +21,7 @@
 #include <stdexcept>
 
 #include "config.h"
+#include "storage.h"
 
 typedef struct {
     char *buffer;
@@ -32,6 +33,16 @@ extern Stream *new_stream(int size);
 extern void stream_add_char(Stream *, char);
 extern void stream_delete_char(Stream *);
 extern void stream_add_string(Stream *, const char *);
+extern void stream_add_bytes(Stream *, const char *, int);
+static inline void
+stream_add_str(Stream *s, StrView v)
+{
+    stream_add_bytes(s, v.p, v.len);
+}
+/* The contents as a new string (all of it, including any NUL bytes);
+ * the stream is left empty.
+ */
+extern Str str_from_stream(Stream *);
 extern void stream_printf(Stream *, const char *,...) __attribute__((format(printf,2,3)));
 extern void free_stream(Stream *);
 extern char *stream_contents(Stream *);
