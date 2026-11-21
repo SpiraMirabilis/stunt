@@ -2,13 +2,18 @@ The SQLite database backend
 ===========================
 
 Besides the traditional text database, the server can keep its database
-in an SQLite file.  The whole database is still held in memory while the
-server runs, with exactly the same semantics; the difference is how it is
-saved.  Instead of writing a complete new text file at each checkpoint,
-the server writes just the changes into the SQLite file, about once a
-second, in a transaction, from a background thread.  A crash therefore
-loses only the last second or so of changes, and checkpoints no longer
-need to fork the server.
+in an SQLite file, with exactly the same semantics.  There are two
+differences:
+
+  * Saving.  Instead of writing a complete new text file at each
+    checkpoint, the server writes just the changes into the SQLite file,
+    about once a second, in a transaction, from a background thread.  A
+    crash therefore loses only the last second or so of changes, and
+    checkpoints no longer need to fork the server.
+  * Memory.  The database need not fit in memory.  Property values and
+    verb programs are read from the file when they are first used, and
+    can be dropped from memory again under a limit (see "Memory" below).
+    Starting the server reads only the objects themselves.
 
 Building
 --------
@@ -35,9 +40,11 @@ as text.  So:
     moo -T minimal.sqlite minimal.db 7777    convert SQLite back to text
 
 When the input and output are the same SQLite file, the server works on it
-in place.  Otherwise a new output file is built from the input (into
-`output.#new#', renamed into place when complete), and the input is left
-alone.  The output must be a regular file.
+in place.  Otherwise the input is first copied to the output (through
+`output.#new#', renamed into place once it has been loaded), and the
+input is left alone.  A text or JSONL input is loaded in full and written
+out as a new database, which needs the memory to hold all of it once.
+The output must be a regular file.
 
 To convert without starting the server (or running #0:server_started),
 use emergency mode and quit:
@@ -72,6 +79,45 @@ Saving
   * A commit that writes for 0.25 s or more, takes the server 0.05 s or
     more, or writes 4 MB or more, is logged with those times.
 
+Memory
+------
+
+What is always in memory: every object's name, flags, owner, location,
+contents, parents and children; the names of the properties it defines;
+its verbs' names, owners, flags and argument specifiers; and every
+anonymous object in full.  What is read on first use: each object's
+property values (all of them together) and each verb's program.
+
+By default nothing is dropped again.  To set a limit, give
+$server_options.sqlite_cache_mb an integer number of megabytes (and call
+load_server_options()); 0 or no such property means no limit.  The
+environment variable MOO_SQLITE_CACHE_MB sets the limit used when the
+property doesn't exist.  While loaded property values and programs take
+more than the limit, the server drops those of objects not used recently,
+between tasks.  It only drops what is unchanged since it was read or
+committed, so nothing is lost; the cost is reading it again on next use.
+
+Things to know:
+
+  * The limit covers property values and verb programs, measured as by
+    object_bytes().  The always-loaded part above comes on top (about 350
+    bytes per object, more for objects with many verbs, properties,
+    children or contents), as do the SQLite page cache and whatever tasks
+    hold.  The C library may also keep freed memory rather than return it
+    to the system.
+  * Values are dropped only between tasks: one task that reads a great
+    many objects holds them all until it suspends or ends.
+  * A single object's property values are loaded together.  An object
+    holding a value larger than the limit exceeds it while in use.
+  * Operations that must see every stored value load everything they
+    need first: adding, deleting or renaming a property loads the values
+    of all descendants, as does chparent(); renumber() loads the whole
+    database.
+  * Dumping to text or JSONL (-T, -J, or a panic) reads the whole
+    database; a panic dump unloads again as it goes.
+  * The verb programs and property values that are loaded are counted in
+    the commit log lines and at shutdown ("loads" and "evictions").
+
 The database is in WAL mode, so while the server runs there are also
 `-wal' and `-shm' files next to it.  Copy the database only while the
 server is stopped (or use the sqlite3 `.backup' command).
@@ -88,14 +134,16 @@ The file can be inspected with the sqlite3 command-line tool.
     objects(id, name, flags, owner, location, contents, parents, children)
     propdefs(object, idx, name)
     verbs(object, idx, names, owner, flags, dobj, prep, iobj, code)
-    propvals(object, definer, name, owner, perms, type, value)
+    propvals(object, definer, name, owner, perms, type, value, has_anon)
 
 `objects.id' is the object number; anonymous objects are stored with
 negative ids (-1, -2, ...), numbered when a stored value first refers to
 them.  Rows for anonymous objects that have become invalid (or that
 nothing refers to any more) are removed, but references to them keep
 their numbers; a number without a row loads as an invalid object.  Verbs
-are stored as source code and compiled when the database is loaded.
+are stored as source code and compiled when first used.  `has_anon' is 1
+if the value refers to an anonymous object by number; the server uses it
+to keep anonymous objects alive that only values still on disk refer to.
 
 Names and strings are BLOBs, so compare them with CAST, as in
 
@@ -113,10 +161,11 @@ A property value's `type' is its type code in the text format, and its
     list, map         BLOB: a compact binary encoding (see bin_get() in
                       sqlite_db_codec.cc), whose first byte is 0x01
 
-Databases written by earlier versions store lists and maps as TEXT in the
-JSON of the JSONL format; both are read, so such a database can be used
-as it is.  `contents', `parents' and `children' are JSON.  To look at
-values, convert the database to JSONL:
+This is schema version 2.  A database in schema version 1 (without
+`has_anon', and possibly with lists and maps as JSON TEXT) is loaded in
+full and rewritten in the current schema when it is opened.  `contents',
+`parents' and `children' are JSON.  To look at values, convert the
+database to JSONL:
 
     echo quit | moo -e -J db.sqlite db.jsonl 0
 
@@ -127,4 +176,9 @@ MOO_SQLITE_AUDIT=1 makes the server wait for every commit and then compare
 the database with a complete rewrite of the in-memory database (into a
 scratch in-memory database), logging any difference.  MOO_SQLITE_AUDIT=final
 lets commits run in the background as usual and makes that comparison once,
-at shutdown.  Both are slow and meant for testing.
+at shutdown.  Both are slow and meant for testing.  (The comparison loads
+what is not in memory and unloads it again.)
+
+MOO_SQLITE_EVICT=all makes the server drop everything it can from memory
+between tasks, whatever the limit, so that everything is constantly read
+back; MOO_SQLITE_EVICT=random (or random:SEED) drops a random half.
