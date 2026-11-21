@@ -92,6 +92,9 @@ typedef struct Object {
     unsigned int nval;
     bool unloaded;		/* the property values are not in memory
 				 * (and `nval' is 0); see need_propvals() */
+    bool referenced;		/* used since the backend last looked */
+    size_t value_bytes;		/* what the backend reckons the loaded */
+    size_t program_bytes;	/* values and programs take */
 
     Verbdef *verbdefs;		/* array of `nverbdefs' verbs, in order */
     int nverbdefs;
@@ -288,9 +291,13 @@ protected:
 				/* Loads the property values of O, which are
 				 * unloaded. */
     void need_propvals(Object *o) {
+	o->referenced = true;
 	if (o->unloaded)
 	    fault_propvals(o);
     }
+    virtual void unfault_propvals(Object *o) {}
+				/* Undoes fault_propvals(), for those who load
+				 * everything in turn. */
     void need_subtree(Var obj);	/* OBJ and its descendants */
     void need_everything(void);
 
@@ -302,6 +309,7 @@ protected:
 	{ return std::string(); }
 				/* The source of that verb, as stored. */
     Program *need_program(Object *o, int index) {
+	o->referenced = true;
 	if (o->verbdefs[index].program == unloaded_program)
 	    fault_program(o, index);
 	return o->verbdefs[index].program;

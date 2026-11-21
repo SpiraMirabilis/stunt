@@ -69,6 +69,8 @@ void
 SqliteDatabase::note_destroyed(Object *o)
 {
     release_pins(o);
+    cache_bytes -= o->value_bytes + o->program_bytes;
+    o->value_bytes = o->program_bytes = 0;
     if (!tracking)
 	return;
 
@@ -459,6 +461,12 @@ SqliteDatabase::finish_batch(Batch *b)
     bool ok = b->ok;
 
     if (ok) {
+	/* What changed may have changed in size. */
+	if (cache_limit)
+	    for (auto& w : b->work_parts) {
+		charge_values(w.first);
+		charge_programs(w.first);
+	    }
 	for (Object *o : b->gone)
 	    if (o)
 		anon_retired.insert(o);
@@ -497,10 +505,11 @@ SqliteDatabase::finish_batch(Batch *b)
     if (b->write_seconds >= 0.25 || b->snapshot_seconds >= 0.05
 	|| b->bytes >= 4 * 1024 * 1024 || audit_mode == AUDIT_EVERY)
 	oklog("SQLITE: %s: %s%u changed objects, %lu bytes; snapshot %.3f s, "
-	      "write %.3f s (%.3f s encoding lists and maps)\n",
+	      "write %.3f s (%.3f s encoding lists and maps); %lu loads, "
+	      "%lu evictions\n",
 	      b->reason, b->full ? "all objects, " : "", (unsigned) b->nchanged,
 	      (unsigned long) b->bytes, b->snapshot_seconds, b->write_seconds,
-	      b->encode_seconds);
+	      b->encode_seconds, cache_loads, cache_evictions);
 
     if (b->checkpoint)
 	server_checkpoint_finished(ok);
@@ -995,6 +1004,17 @@ SqliteDatabase::initialize(int *pargc, char ***pargv)
 	if (commit_interval < 0)
 	    commit_interval = 0;
     }
+    const char *cache = getenv("MOO_SQLITE_CACHE_MB");
+    if (cache && atoi(cache) > 0)
+	default_cache_mb = atoi(cache);
+    const char *evict = getenv("MOO_SQLITE_EVICT");
+    if (evict && !strcmp(evict, "all"))
+	evict_mode = EVICT_ALL;
+    else if (evict && !strncmp(evict, "random", 6)) {
+	evict_mode = EVICT_RANDOM;
+	if (evict[6] == ':')
+	    evict_random = (unsigned) atol(evict + 7);
+    }
     const char *audit = getenv("MOO_SQLITE_AUDIT");
     if (audit)
 	audit_mode = !strcmp(audit, "final") ? AUDIT_FINAL : AUDIT_EVERY;
@@ -1101,11 +1121,11 @@ SqliteDatabase::flush(enum db_flush_type type)
     case FLUSH_ONE_SECOND:
 	if (Batch *done = reap(false))
 	    finish_batch(done);
-	if (in_flight
-	    || (!checkpoint_wanted
-		&& now_seconds() - last_commit < commit_interval))
-	    return 1;
-	commit("COMMIT", false, false);
+	if (!in_flight
+	    && (checkpoint_wanted
+		|| now_seconds() - last_commit >= commit_interval))
+	    commit("COMMIT", false, false);
+	evict();
 	return 1;
     case FLUSH_ALL_NOW:
 	/* Completion is reported through server_checkpoint_finished(). */
@@ -1120,6 +1140,29 @@ SqliteDatabase::flush(enum db_flush_type type)
     }
 
     return 0;
+}
+
+void
+SqliteDatabase::set_cache_limit(int megabytes)
+{
+    if (flat_mode)
+	return;
+    if (megabytes < 0)
+	megabytes = default_cache_mb;
+
+    size_t limit = (size_t) megabytes * 1024 * 1024;
+
+    if (limit == cache_limit)
+	return;
+    if (limit && !cache_limit)
+	charge_everything();	/* changes weren't followed without one */
+    cache_limit = limit;
+    if (limit)
+	oklog("SQLITE: keeping at most %d MB of property values and verb "
+	      "programs loaded (%lu MB now)\n", megabytes,
+	      (unsigned long) (cache_bytes >> 20));
+    else
+	oklog("SQLITE: no limit on loaded property values and verb programs\n");
 }
 
 int32
@@ -1152,6 +1195,9 @@ SqliteDatabase::shutdown(void)
     }
     if (audit_mode != AUDIT_NONE)
 	oklog("SQLITE: audit %s\n", audit_failed ? "FAILED" : "passed");
+    if (cache_loads || cache_evictions)
+	oklog("SQLITE: %lu loads from and %lu evictions to the database\n",
+	      cache_loads, cache_evictions);
     tracking = false;
     conn.close();
 

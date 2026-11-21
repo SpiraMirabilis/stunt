@@ -550,6 +550,8 @@ FlatFileDatabase::json_write_object(FILE *f, Objid oid, int anonymous)
     g.end_array();
 
     std::vector<std::pair<Object *, int> > layout;
+    bool unloaded = o->unloaded;
+
     need_propvals(o);
     priv_property_layout(o, layout);
     if (layout.size() != o->nval) {
@@ -586,6 +588,8 @@ FlatFileDatabase::json_write_object(FILE *f, Objid oid, int anonymous)
 	g.end_object();
     }
     g.end_array();
+    if (unloaded)
+	unfault_propvals(o);
 
     g.end_object();
     line.finish();

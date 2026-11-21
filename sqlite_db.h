@@ -66,6 +66,17 @@
  * finds those values at start-up without decoding all the others.
  * unload_propvals() is the inverse of loading.
  *
+ * With a cache limit ($server_options.sqlite_cache_mb, or by default
+ * MOO_SQLITE_CACHE_MB; megabytes), flush() unloads values and programs
+ * again while the loaded ones take more than that, choosing by a clock
+ * (second chance) sweep over the objects.  Only what is certain to be on
+ * disk as it is in memory is unloaded: never an object with uncommitted
+ * changes or in the batch in flight, and nothing at all while a change is
+ * pending that affects the stored form of objects not themselves marked
+ * as changed.  Unloading happens only in flush(), that is, between tasks.
+ * MOO_SQLITE_EVICT=all or =random[:seed] unloads all (or a random half)
+ * of what it can at every flush(), for testing.
+ *
  * The writer thread only reads batches and talks to SQLite.  Everything
  * else (reference counts, anonymous objects, logging, mymalloc()) stays on
  * the main thread, which also releases a batch once it is done.
@@ -249,6 +260,7 @@ public:
     int32 disk_size(void) override;
     void shutdown(void) override;
     int set_dump_format(const char *format) override;
+    void set_cache_limit(int megabytes) override;
 
     Var read_anonymous(DbReader& reader) override;
     void write_anonymous(DbWriter& writer, Var v) override;
@@ -265,6 +277,7 @@ protected:
     void note_all_changed(void) override;
 
     void fault_propvals(Object *o) override;
+    void unfault_propvals(Object *o) override { unload_propvals(o); }
     void fault_program(Object *o, int index) override;
     std::string stored_source(Object *o, int index) override;
 
@@ -309,6 +322,12 @@ private:
     void collect_anons(Var v, std::vector<Var>& out, bool *unstorable);
     void release_pins(Object *o);
     bool unload_propvals(Object *o);
+    void charge_values(Object *o);
+    void charge_programs(Object *o);
+    void charge_everything(void);
+    bool evictable(Object *o);
+    void evict_object(Object *o);
+    void evict(void);
     bool read_code(sqlite3_int64 rowid, int index, std::string *source);
     bool load_program(Object *o, int index, sqlite3_int64 rowid);
     bool load_db(void);
@@ -373,6 +392,18 @@ private:
     std::string last_runtime[3];	/* as last committed */
     bool runtime_written = false;
     std::string last_meta;		/* meta_fingerprint() as last written */
+
+    /* The cache: the property values and verb programs of permanent
+     * objects that are loaded.  What is unchanged since it was loaded or
+     * committed can be unloaded again (see evict()).
+     */
+    size_t cache_bytes = 0;		/* sum of the objects' *_bytes */
+    size_t cache_limit = 0;		/* evict above this; 0 for never */
+    int default_cache_mb = 0;		/* MOO_SQLITE_CACHE_MB */
+    enum { EVICT_BUDGET, EVICT_ALL, EVICT_RANDOM } evict_mode = EVICT_BUDGET;
+    unsigned evict_random = 1;		/* for EVICT_RANDOM */
+    int clock_hand = 0;
+    unsigned long cache_loads = 0, cache_evictions = 0;
 
     double commit_interval = 1.0;	/* seconds */
     double last_commit = 0;

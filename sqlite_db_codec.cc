@@ -718,6 +718,13 @@ SqliteDatabase::load_program(Object *o, int index, sqlite3_int64 rowid)
 	return false;
     }
     o->verbdefs[index].program = program;
+    if (o->id > NOTHING) {
+	size_t n = program_bytes(program);
+
+	o->program_bytes += n;
+	cache_bytes += n;
+	cache_loads++;
+    }
     return true;
 }
 
@@ -840,6 +847,54 @@ SqliteDatabase::fault_propvals(Object *o)
 
     /* The values now hold the references. */
     release_pins(o);
+    charge_values(o);
+    cache_loads++;
+}
+
+/* Brings what permanent object O is charged for its loaded values (or
+ * programs) up to date.
+ */
+void
+SqliteDatabase::charge_values(Object *o)
+{
+    size_t n = 0;
+
+    if (o->id == NOTHING)
+	return;
+    if (!o->unloaded) {
+	n = o->nval * sizeof(Pval);
+	for (unsigned i = 0; i < o->nval; i++)
+	    n += value_bytes(o->propval[i].var);
+    }
+    cache_bytes += n - o->value_bytes;
+    o->value_bytes = n;
+}
+
+void
+SqliteDatabase::charge_programs(Object *o)
+{
+    size_t n = 0;
+
+    if (o->id == NOTHING)
+	return;
+    for (int i = 0; i < o->nverbdefs; i++) {
+	Program *p = o->verbdefs[i].program;
+
+	if (p && p != unloaded_program)
+	    n += program_bytes(p);
+    }
+    cache_bytes += n - o->program_bytes;
+    o->program_bytes = n;
+}
+
+void
+SqliteDatabase::charge_everything(void)
+{
+    for (int i = 0; i < num_objects; i++)
+	if (objects[i]) {
+	    charge_values(objects[i]);
+	    charge_programs(objects[i]);
+	}
 }
 
 /* Unloads the property values of permanent object O, which must be
@@ -874,7 +929,88 @@ SqliteDatabase::unload_propvals(Object *o)
     o->propval = 0;
     o->nval = 0;
     o->unloaded = true;
+    charge_values(o);
     return true;
+}
+
+/* Whether what is loaded of object O is certain to be on disk. */
+bool
+SqliteDatabase::evictable(Object *o)
+{
+    return o->id > NOTHING && !dirty.count(o)
+	   && !(in_flight && in_flight->work_parts.count(o));
+}
+
+void
+SqliteDatabase::evict_object(Object *o)
+{
+    bool any = !o->unloaded && unload_propvals(o);
+
+    for (int i = 0; i < o->nverbdefs; i++) {
+	Verbdef *v = &o->verbdefs[i];
+
+	if (v->program && v->program != unloaded_program) {
+	    free_program(v->program);
+	    v->program = unloaded_program;
+	    any = true;
+	}
+    }
+    charge_programs(o);
+    if (any)
+	cache_evictions++;
+}
+
+/* Unloads what the cache limit (or the test mode) calls for.  Called
+ * between tasks.
+ */
+void
+SqliteDatabase::evict(void)
+{
+    bool over = cache_limit && cache_bytes > cache_limit;
+
+    if (!tracking || !conn.is_open() || (evict_mode == EVICT_BUDGET && !over))
+	return;
+
+    /* A renumbering changes how everything is stored, and a change to an
+     * object's propdefs how its descendants' values are; those are only
+     * marked as changed when the batch is built.
+     */
+    if (everything_changed || (in_flight && in_flight->full))
+	return;
+    for (auto& d : dirty)
+	if (d.second.parts & CH_PROPDEFS)
+	    return;
+
+    if (evict_mode != EVICT_BUDGET) {
+	for (int i = 0; i < num_objects; i++) {
+	    Object *o = objects[i];
+
+	    if (!o || !evictable(o))
+		continue;
+	    if (evict_mode == EVICT_RANDOM) {
+		evict_random = evict_random * 1103515245u + 12345u;
+		if (evict_random & 0x10000)
+		    continue;
+	    }
+	    evict_object(o);
+	}
+	return;
+    }
+
+    for (int steps = 2 * num_objects; steps > 0 && cache_bytes > cache_limit;
+	 steps--) {
+	if (++clock_hand >= num_objects)
+	    clock_hand = 0;
+
+	Object *o = objects[clock_hand];
+
+	if (!o || !(o->value_bytes || o->program_bytes) || !evictable(o))
+	    continue;
+	if (o->referenced)
+	    o->referenced = false;
+	else
+	    evict_object(o);
+    }
 }
 
 void

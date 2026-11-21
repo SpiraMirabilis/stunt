@@ -478,6 +478,8 @@ load_server_options(void)
     SERVER_OPTIONS_CACHED_MISC(_SVO_DO, value);
 
 # undef _SVO_DO
+
+    db->set_cache_limit(server_int_option("sqlite_cache_mb", -1));
 }
 
 static package

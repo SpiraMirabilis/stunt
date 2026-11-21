@@ -687,6 +687,18 @@ public:
 				 * Backends without a dump file may ignore this.
 				 */
 
+    /**** memory ****/
+
+    virtual void set_cache_limit(int megabytes) {}
+				/* For a backend that can unload parts of the
+				 * database that are safely on disk: how much
+				 * of that it should keep in memory (0 for
+				 * everything, negative for the backend's
+				 * default).  Called whenever the server
+				 * options are loaded, with the value of
+				 * $server_options.sqlite_cache_mb.
+				 */
+
     /**** runtime state ****/
 
     void set_runtime_state(const RuntimeState& state) { runtime = state; }
