@@ -53,11 +53,8 @@ refcount_overhead(Memory_Type type)
     case M_TRAV:
 	return MAX(sizeof(int), sizeof(rbtrav *));
     case M_STRING:
-#ifdef MEMO_STRLEN
+	/* the length in bytes, then the reference count (see `Str') */
 	return sizeof(int) * 2;
-#else
-	return sizeof(int);
-#endif /* MEMO_STRLEN */
     case M_ANON:
 	return MAX(sizeof(int), sizeof(struct AnonObject *));
     default:
@@ -90,10 +87,8 @@ mymalloc(unsigned size, Memory_Type type)
 	((reference_overhead *)memptr)[-1].buffered = 0;
 	((reference_overhead *)memptr)[-1].color = (type == M_ANON) ? GC_BLACK : GC_GREEN;
 #endif /* ENABLE_GC */
-#ifdef MEMO_STRLEN
 	if (type == M_STRING)
 	    ((int *) memptr)[-2] = size - 1;
-#endif /* MEMO_STRLEN */
 #ifdef MEMO_VALUE_BYTES
 	if (type == M_LIST)
 	    ((int *) memptr)[-2] = 0;
@@ -104,32 +99,36 @@ mymalloc(unsigned size, Memory_Type type)
     return memptr;
 }
 
-const char *
-str_ref(const char *s)
+char *
+str_alloc(int len)
 {
-    addref(s);
-    return s;
+    char *r = (char *) mymalloc(len + 1, M_STRING);
+
+    r[len] = '\0';
+    return r;
 }
 
-char *
+Str
+str_new(const char *p, int len)
+{
+    if (len == 0) {
+	static Str emptystring;
+
+	if (emptystring.is_null())
+	    emptystring = str_seal(str_alloc(0));
+	return str_ref(emptystring);
+    } else {
+	char *r = str_alloc(len);
+
+	memcpy(r, p, len);
+	return str_seal(r);
+    }
+}
+
+Str
 str_dup(const char *s)
 {
-    char *r;
-
-    if (s == 0 || *s == '\0') {
-	static char *emptystring;
-
-	if (!emptystring) {
-	    emptystring = (char *) mymalloc(1, M_STRING);
-	    *emptystring = '\0';
-	}
-	addref(emptystring);
-	return emptystring;
-    } else {
-	r = (char *) mymalloc(strlen(s) + 1, M_STRING);	/* NO MEMO HERE */
-	strcpy(r, s);
-    }
-    return r;
+    return str_new(s, s ? strlen(s) : 0);
 }
 
 void *
@@ -154,14 +153,3 @@ myfree(void *ptr, Memory_Type type)
 
     free((char *) ptr - refcount_overhead(type));
 }
-
-/* XXX stupid fix for non-gcc compilers, already in storage.h */
-#ifdef NEVER
-void
-free_str(const char *s)
-{
-    if (delref(s) == 0)
-	myfree((void *) s, M_STRING);
-}
-
-#endif

@@ -176,7 +176,7 @@ complex_free_var(Var v)
 {
     switch ((int) v.type) {
     case TYPE_STR:
-	if (v.v.str)
+	if (v.v.str.c_str())
 	    free_str(v.v.str);
 	break;
     case TYPE_FLOAT:
@@ -246,7 +246,7 @@ complex_free_var(Var v)
 {
     switch ((int) v.type) {
     case TYPE_STR:
-	if (v.v.str)
+	if (v.v.str.c_str())
 	    free_str(v.v.str);
 	break;
     case TYPE_FLOAT:
@@ -291,7 +291,7 @@ complex_var_ref(Var v)
 {
     switch ((int) v.type) {
     case TYPE_STR:
-	addref(v.v.str);
+	addref(v.v.str.c_str());
 	break;
     case TYPE_FLOAT:
 	addref(v.v.fnum);
@@ -321,7 +321,7 @@ complex_var_ref(Var v)
 {
     switch ((int) v.type) {
     case TYPE_STR:
-	addref(v.v.str);
+	addref(v.v.str.c_str());
 	break;
     case TYPE_FLOAT:
 	addref(v.v.fnum);
@@ -349,7 +349,7 @@ complex_var_dup(Var v)
 {
     switch ((int) v.type) {
     case TYPE_STR:
-	v.v.str = str_dup(v.v.str);
+	v.v.str = str_dup(v.v.str.c_str());
 	break;
     case TYPE_FLOAT:
 	v = new_float(*v.v.fnum);
@@ -378,7 +378,7 @@ var_refcount(Var v)
 {
     switch ((int) v.type) {
     case TYPE_STR:
-	return refcount(v.v.str);
+	return refcount(v.v.str.c_str());
 	break;
     case TYPE_LIST:
 	return refcount(v.v.list);
@@ -405,7 +405,7 @@ is_true(Var v)
 {
     return ((v.type == TYPE_INT && v.v.num != 0)
 	    || (v.type == TYPE_FLOAT && *v.v.fnum != 0.0)
-	    || (v.type == TYPE_STR && v.v.str && *v.v.str != '\0')
+	    || (v.type == TYPE_STR && v.v.str.c_str() && *v.v.str.c_str() != '\0')
 	    || (v.type == TYPE_LIST && v.v.list[0].v.num != 0)
 	    || (v.type == TYPE_MAP && !mapempty(v)));
 }
@@ -427,12 +427,12 @@ compare(Var lhs, Var rhs, int case_matters)
 	case TYPE_ERR:
 	    return lhs.v.err - rhs.v.err;
 	case TYPE_STR:
-	    if (lhs.v.str == rhs.v.str)
+	    if (lhs.v.str.c_str() == rhs.v.str.c_str())
 		return 0;
 	    else if (case_matters)
-		return strcmp(lhs.v.str, rhs.v.str);
+		return strcmp(lhs.v.str.c_str(), rhs.v.str.c_str());
 	    else
-		return mystrcasecmp(lhs.v.str, rhs.v.str);
+		return mystrcasecmp(lhs.v.str.c_str(), rhs.v.str.c_str());
 	case TYPE_FLOAT:
 	    if (lhs.v.fnum == rhs.v.fnum)
 		return 0;
@@ -461,12 +461,12 @@ equality(Var lhs, Var rhs, int case_matters)
 	case TYPE_ERR:
 	    return lhs.v.err == rhs.v.err;
 	case TYPE_STR:
-	    if (lhs.v.str == rhs.v.str)
+	    if (lhs.v.str.c_str() == rhs.v.str.c_str())
 		return 1;
 	    else if (case_matters)
-		return !strcmp(lhs.v.str, rhs.v.str);
+		return !strcmp(lhs.v.str.c_str(), rhs.v.str.c_str());
 	    else
-		return !mystrcasecmp(lhs.v.str, rhs.v.str);
+		return !mystrcasecmp(lhs.v.str.c_str(), rhs.v.str.c_str());
 	case TYPE_FLOAT:
 	    if (lhs.v.fnum == rhs.v.fnum)
 		return 1;
@@ -604,7 +604,7 @@ value_bytes(Var v)
 
     switch (v.type) {
     case TYPE_STR:
-	size += memo_strlen(v.v.str) + 1;
+	size += v.v.str.bytes() + 1;
 	break;
     case TYPE_FLOAT:
 	size += sizeof(double);

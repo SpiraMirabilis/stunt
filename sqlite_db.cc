@@ -990,8 +990,8 @@ SqliteDatabase::initialize(int *pargc, char ***pargv)
 	if (!FlatFileDatabase::initialize(pargc, pargv))
 	    return 0;
     } else {
-	input_db_name = str_dup((*pargv)[0]);
-	dump_db_name = str_dup((*pargv)[1]);
+	input_db_name = strdup((*pargv)[0]);
+	dump_db_name = strdup((*pargv)[1]);
 	*pargc -= 2;
 	*pargv += 2;
 	if (access(input_db_name, R_OK | W_OK) != 0) {
@@ -1234,8 +1234,8 @@ SqliteDatabase::shutdown(void)
     tracking = false;
     conn.close();
 
-    free_str(input_db_name);
-    free_str(dump_db_name);
+    free(input_db_name);
+    free(dump_db_name);
     input_db_name = dump_db_name = nullptr;
     db_path = nullptr;
 }

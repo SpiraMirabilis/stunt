@@ -80,7 +80,7 @@ public:
 				 * persist.
 				 */
 
-    const char *read_string_intern();
+    Str read_string_intern();
 				/* The returned string is duplicated
 				 * and possibly interned in a db-load
 				 * string intern table.

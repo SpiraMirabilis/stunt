@@ -300,8 +300,9 @@
 #define STRING_INTERNING /* */
 
 /******************************************************************************
- * Store the length of the string WITH the string rather than recomputing
- * it each time it is needed.
+ * The length of a string is always stored with the string (see `Str' in
+ * storage.h).  This used to be optional; the symbol remains defined only
+ * so that the server's reported options stay the same.
  ******************************************************************************
  */
 

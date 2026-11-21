@@ -106,14 +106,14 @@ free_task_waiting_on_exec(task_waiting_on_exec * tw)
     int i;
 
     if (tw->cmd)
-	free_str(tw->cmd);
+	free((void *) tw->cmd);
     if (tw->args) {
 	for (i = 0; tw->args[i]; i++)
-	    free_str(tw->args[i]);
+	    free((void *) tw->args[i]);
 	myfree(tw->args, M_ARRAY);
     }
     if (tw->in)
-	free_str(tw->in);
+	free((void *) tw->in);
     close(tw->fout);
     close(tw->ferr);
     network_unregister_fd(tw->fout);
@@ -371,7 +371,7 @@ bf_exec(Var arglist, Byte next, void *vdata, Objid progr)
     }
 
     /* check the path */
-    cmd = arglist.v.list[1].v.list[1].v.str;
+    cmd = arglist.v.list[1].v.list[1].v.str.c_str();
     if (0 == strlen(cmd)) {
 	pack = make_raise_pack(E_INVARG, "Invalid path", var_ref(zero));
 	goto free_arglist;
@@ -392,17 +392,18 @@ bf_exec(Var arglist, Byte next, void *vdata, Objid progr)
 	s = new_stream(strlen(EXEC_SUBDIR) * 2);
     stream_add_string(s, EXEC_SUBDIR);
     stream_add_string(s, cmd);
-    cmd = str_dup(reset_stream(s));
+    cmd = strdup(reset_stream(s));
 
     /* clean input */
     in = NULL;
     len = 0;
     if (listlength(arglist) > 1) {
-	if ((in = binary_to_raw_bytes(arglist.v.list[2].v.str, &len)) == NULL) {
+	if ((in = binary_to_raw_bytes(arglist.v.list[2].v.str.c_str(), &len)) == NULL) {
 	    pack = make_error_pack(E_INVARG);
 	    goto free_cmd;
 	}
-	in = str_dup(in);
+	/* `in' is a static buffer; keep all `len' bytes of it */
+	in = (const char *) memcpy(malloc(len ? len : 1), in, len);
     }
 
     /* check perms */
@@ -424,7 +425,7 @@ bf_exec(Var arglist, Byte next, void *vdata, Objid progr)
 
     args = (const char **)mymalloc(sizeof(const char *) * i, M_ARRAY);
     FOR_EACH(v, arglist.v.list[1], i, c)
-	args[i - 1] = str_dup(v.v.str);
+	args[i - 1] = strdup(v.v.str.c_str());
     args[i - 1] = NULL;
 
     tw = malloc_task_waiting_on_exec();
@@ -439,10 +440,10 @@ bf_exec(Var arglist, Byte next, void *vdata, Objid progr)
 
  free_in:
     if (in)
-	free_str(in);
+	free((void *) in);
 
  free_cmd:
-    free_str(cmd);
+    free((void *) cmd);
 
  free_arglist:
     free_var(arglist);

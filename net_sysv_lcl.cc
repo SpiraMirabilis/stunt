@@ -146,7 +146,7 @@ proto_make_listener(Var desc, int *fd, Var * canon, const char **name)
     if (desc.type != TYPE_STR)
 	return E_TYPE;
 
-    connect_file = desc.v.str;
+    connect_file = desc.v.str.c_str();
     if (mkfifo(connect_file, 0600) < 0) {
 	sprintf(buffer, "Creating listening FIFO `%s'", connect_file);
 	log_perror(buffer);

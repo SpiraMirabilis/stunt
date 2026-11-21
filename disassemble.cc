@@ -201,10 +201,10 @@ disassemble(Program * prog, Printer p, void *data)
     unsigned pc;
     Bytecodes bc;
     const char *ptr;
-    const char **names = prog->var_names;
+    Str *names = prog->var_names;
     unsigned tmp, num_names = prog->num_var_names;
 #   define NAMES(i)	(tmp = i,					\
-			 tmp < num_names ? names[tmp]			\
+			 tmp < num_names ? names[tmp].c_str()			\
 					 : "*** Unknown variable ***")
     Var *literals = prog->literals;
 
@@ -377,7 +377,7 @@ disassemble(Program * prog, Printer p, void *data)
 			    break;
 			case TYPE_STR:
 			    stream_add_string(insn, " \"");
-			    for (ptr = v.v.str; *ptr; ptr++) {
+			    for (ptr = v.v.str.c_str(); *ptr; ptr++) {
 				if (*ptr == '"' || *ptr == '\\')
 				    stream_add_char(insn, '\\');
 				stream_add_char(insn, *ptr);
@@ -430,7 +430,7 @@ disassemble_to_stderr(Program * prog)
 }
 
 struct data {
-    char **lines;
+    Str *lines;
     int used, max;
 };
 
@@ -441,7 +441,7 @@ add_line(const char *line, void *data)
 
     if (d->used >= d->max) {
 	int new_max = (d->max == 0 ? 20 : d->max * 2);
-	char **_new = (char **)mymalloc(sizeof(char **) * new_max, M_DISASSEMBLE);
+	Str *_new = (Str *)mymalloc(sizeof(Str) * new_max, M_DISASSEMBLE);
 	int i;
 
 	for (i = 0; i < d->used; i++)

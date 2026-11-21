@@ -37,7 +37,7 @@ typedef struct {
 	Var ret;
 	struct {
 	    Var code;
-	    const char *msg;
+	    Str msg;
 	    Var value;
 	} raise;
 	struct {

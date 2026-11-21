@@ -155,7 +155,7 @@ static void do_mysql_disconnect(MYSQL_CONN *conn_wrapper) {
 	if (conn_wrapper->field_names != NULL) {
 		for (i = 0; i < conn_wrapper->field_names_len; i++) {
 			if (conn_wrapper->field_names[i] != NULL)
-				free_str(conn_wrapper->field_names[i]);
+				free(conn_wrapper->field_names[i]);
 			conn_wrapper->field_names[i] = NULL;
 			conn_wrapper->field_types[i] = static_cast<enum_field_types>(0);
 			conn_wrapper->field_flags[i] = 0;
@@ -188,7 +188,7 @@ static void assignFieldNames(MYSQL_CONN *wrapper) {
 	int num_fields = wrapper->field_names_len;
 	for (i = 0; i < num_fields; i++) {
 		MYSQL_FIELD *field = mysql_fetch_field(res_set);
-		char *str = str_dup(field->name);
+		char *str = strdup(field->name);
 		wrapper->field_names[i] = str;
 		wrapper->field_types[i] = field->type;
 		wrapper->field_flags[i] = field->flags;
@@ -407,25 +407,25 @@ static int mysql_connection_status(MYSQL_CONN *wrapper) {
 static int compare_options(Var key, Var value, void *sptr, int first) {
 	MYSQL_CONN *wrapper = (MYSQL_CONN*)sptr;
 	if (key.type == TYPE_STR) {
-		if (!strcmp(key.v.str, "auto-json")) {
-			if (!strcmp(value.v.str, "yes"))
+		if (!strcmp(key.v.str.c_str(), "auto-json")) {
+			if (!strcmp(value.v.str.c_str(), "yes"))
 				wrapper->auto_json = 1;
-			else if (!strcmp(value.v.str, "no"))
+			else if (!strcmp(value.v.str.c_str(), "no"))
 				wrapper->auto_json = 0;
-		} else if (!strcmp(key.v.str, "json-mode")) {
-			if (!strcmp(value.v.str, "embedded-types"))
+		} else if (!strcmp(key.v.str.c_str(), "json-mode")) {
+			if (!strcmp(value.v.str.c_str(), "embedded-types"))
 				wrapper->json_mode = MODE_EMBEDDED_TYPES;
-			else if (!strcmp(value.v.str, "common-subset"))
+			else if (!strcmp(value.v.str.c_str(), "common-subset"))
 				wrapper->json_mode = MODE_COMMON_SUBSET;
-		} else if (!strcmp(key.v.str, "row-type")) {
-			if (!strcmp(value.v.str, "key-value-pair"))
+		} else if (!strcmp(key.v.str.c_str(), "row-type")) {
+			if (!strcmp(value.v.str.c_str(), "key-value-pair"))
 				wrapper->row_type = MODE_KEY_VALUE_PAIR;
-			else if (!strcmp(value.v.str, "value-list"))
+			else if (!strcmp(value.v.str.c_str(), "value-list"))
 				wrapper->row_type = MODE_VALUE_LIST;
-		} else if (!strcmp(key.v.str, "convert-types")) {
-			if (!strcmp(value.v.str, "yes"))
+		} else if (!strcmp(key.v.str.c_str(), "convert-types")) {
+			if (!strcmp(value.v.str.c_str(), "yes"))
 				wrapper->convert_types = 1;
-			else if (!strcmp(value.v.str, "no"))
+			else if (!strcmp(value.v.str.c_str(), "no"))
 				wrapper->convert_types = 0;
 		}
 	}
@@ -649,7 +649,7 @@ static int finishResult(MYSQL_CONN *wrapper) {
 
 	if (wrapper->field_names != NULL) {
 		for (i = 0; i < wrapper->field_names_len; i++) {
-			free_str(wrapper->field_names[i]);
+			free(wrapper->field_names[i]);
 			wrapper->field_names[i] = NULL;
 			wrapper->field_types[i] = static_cast<enum_field_types>(0);
 			wrapper->field_flags[i] = 0;
@@ -792,7 +792,7 @@ static package bf_mysql_query(Var arglist, Byte next, void *vdata, Objid progr) 
 		return make_error_pack(E_INVARG);
 	}
 	/* query points into arglist, so free it only after the query is sent */
-	int failed = mysql_query(wrapper->conn, arglist.v.list[2].v.str) != 0;
+	int failed = mysql_query(wrapper->conn, arglist.v.list[2].v.str.c_str()) != 0;
 	free_var(arglist);
 	if (failed) {
 		/* there is an error, so we will return that string. similar to below which
@@ -820,11 +820,11 @@ bf_mysql_connect(Var arglist, Byte next, void *vdata, Objid progr) {
 		return make_error_pack(E_PERM);
 	}
 	Objid cid=next_mysql_connection - 1;
-	const char *hostname = arglist.v.list[1].v.str;
+	const char *hostname = arglist.v.list[1].v.str.c_str();
 	const int port = arglist.v.list[2].v.num;
-	const char *username = arglist.v.list[3].v.str;
-	const char *password = arglist.v.list[4].v.str;
-	const char *dbname = arglist.v.list[5].v.str;
+	const char *username = arglist.v.list[3].v.str.c_str();
+	const char *password = arglist.v.list[4].v.str.c_str();
+	const char *dbname = arglist.v.list[5].v.str.c_str();
 	if (arglist.v.list[0].v.num == 6)
 		cid = arglist.v.list[6].v.obj;
 	/* try to connect to mysql server */
@@ -899,14 +899,14 @@ static package bf_mysql_escape_str(Var arglist, Byte next, void *vdata, Objid pr
 			return make_error_pack(E_INVARG);
 		}
 
-		string = arglist.v.list[2].v.str;
+		string = arglist.v.list[2].v.str.c_str();
 	} else {
 		if (arglist.v.list[1].type != TYPE_STR) {
 			free_var(arglist);
 			return make_error_pack(E_TYPE);
 		}
 		wrapper = NULL;
-		string = arglist.v.list[1].v.str;
+		string = arglist.v.list[1].v.str.c_str();
 	}
 
 	Var end;

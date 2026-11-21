@@ -155,7 +155,7 @@ new_slistener(Objid oid, Var desc, int print_messages, enum error *ee)
     }
     l->oid = oid;
     l->print_messages = print_messages;
-    l->name = str_dup(name);
+    l->name = strdup(name);
 
     l->next = all_slisteners;
     l->prev = &all_slisteners;
@@ -189,7 +189,7 @@ free_slistener(slistener * l)
 	l->next->prev = l->prev;
 
     free_var(l->desc);
-    free_str(l->name);
+    free((void *) l->name);
 
     myfree(l, M_NETWORK);
 }
@@ -416,9 +416,9 @@ object_name(Objid oid)
 	s = new_stream(30);
 
     if (db->valid(oid)) {
-	const char *name = db->object_name(oid);
+	Str name = db->object_name(oid);
 
-	stream_printf(s, "%s (#%d)", name, oid);
+	stream_printf(s, "%s (#%d)", name.c_str(), oid);
 	free_str(name);
     } else
 	stream_printf(s, "#%d", oid);
@@ -466,13 +466,13 @@ send_message(Objid listener, network_handle nh, const char *msg_name,...)
     va_start(args, msg_name);
     if (get_server_option(listener, msg_name, &msg)) {
 	if (msg.type == TYPE_STR)
-	    network_send_line(nh, msg.v.str, 1);
+	    network_send_line(nh, msg.v.str.c_str(), 1);
 	else if (msg.type == TYPE_LIST) {
 	    int i;
 
 	    for (i = 1; i <= msg.v.list[0].v.num; i++)
 		if (msg.v.list[i].type == TYPE_STR)
-		    network_send_line(nh, msg.v.list[i].v.str, 1);
+		    network_send_line(nh, msg.v.list[i].v.str.c_str(), 1);
 	}
 	free_var(msg);
     } else			/* Use default message */
@@ -959,7 +959,7 @@ emergency_mode()
 		printf("** %d errors during parsing:\n",
 		       errors.v.list[0].v.num);
 		for (i = 1; i <= errors.v.list[0].v.num; i++)
-		    printf("  %s\n", errors.v.list[i].v.str);
+		    printf("  %s\n", errors.v.list[i].v.str.c_str());
 	    }
 	    free_var(errors);
 	} else {
@@ -967,12 +967,12 @@ emergency_mode()
 	    nargs = words.v.list[0].v.num - 1;
 	    if (nargs < 0)
 		continue;
-	    command = words.v.list[1].v.str;
+	    command = words.v.list[1].v.str.c_str();
 
 	    if ((!mystrcasecmp(command, "program")
 		 || !mystrcasecmp(command, ".program"))
 		&& nargs == 1) {
-		const char *verbref = words.v.list[2].v.str;
+		const char *verbref = words.v.list[2].v.str.c_str();
 		std::optional<VerbRef> h;
 		const char *message, *vname;
 
@@ -1002,7 +1002,7 @@ emergency_mode()
 			printf("** %d errors during parsing:\n",
 			       errors.v.list[0].v.num);
 			for (i = 1; i <= errors.v.list[0].v.num; i++)
-			    printf("  %s\n", errors.v.list[i].v.str);
+			    printf("  %s\n", errors.v.list[i].v.str.c_str());
 			printf("Verb not programmed.\n");
 		    }
 
@@ -1010,7 +1010,7 @@ emergency_mode()
 		    free_var(errors);
 		}
 	    } else if (!mystrcasecmp(command, "list") && nargs == 1) {
-		const char *verbref = words.v.list[2].v.str;
+		const char *verbref = words.v.list[2].v.str.c_str();
 		std::optional<VerbRef> h;
 		const char *message, *vname;
 
@@ -1024,7 +1024,7 @@ emergency_mode()
 		} else
 		    printf("%s\n", message);
 	    } else if (!mystrcasecmp(command, "disassemble") && nargs == 1) {
-		const char *verbref = words.v.list[2].v.str;
+		const char *verbref = words.v.list[2].v.str.c_str();
 		std::optional<VerbRef> h;
 		const char *message, *vname;
 
@@ -1047,7 +1047,7 @@ emergency_mode()
 	    } else if (!mystrcasecmp(command, "debug") && nargs == 0) {
 		debug = !debug;
 	    } else if (!mystrcasecmp(command, "wizard") && nargs == 1
-		       && sscanf(words.v.list[2].v.str, "#%d", &wizard) == 1) {
+		       && sscanf(words.v.list[2].v.str.c_str(), "#%d", &wizard) == 1) {
 		printf("** Switching to wizard #%d...\n", wizard);
 	    } else if (!mystrcasecmp(command, "help") || !mystrcasecmp(command, "?")) {
 		printf(";EXPR                 "
@@ -1282,18 +1282,18 @@ server_int_option(const char *name, int defallt)
 	return defallt;
 }
 
-char *
+Str
 server_string_option(const char *name, const char *defallt)
 {
     Var v;
 
     if (get_server_option(SYSTEM_OBJECT, name, &v)) {
-	char *r = (v.type == TYPE_STR ? str_dup(v.v.str) : 0);
+	Str r = (v.type == TYPE_STR ? str_dup(v.v.str.c_str()) : Str::null());
 
 	free_var(v);
 	return r;
     } else
-	return defallt ? str_dup(defallt) : 0;
+	return defallt ? str_dup(defallt) : Str::null();
 }
 
 static Objid next_unconnected_player = NOTHING - 1;
@@ -1410,12 +1410,12 @@ player_connected_silent(Objid old_id, Objid new_id, int is_newly_created)
 	/* network_connection_name is allowed to reuse the same string
 	 * storage, so we have to copy one of them.
 	 */
-	char *name1 = str_dup(network_connection_name(existing_h->nhandle));
+	char *name1 = strdup(network_connection_name(existing_h->nhandle));
 	oklog("REDIRECTED: %s, was %s, now %s\n",
 	      object_name(new_id),
 	      name1,
 	      network_connection_name(new_h->nhandle));
-	free_str(name1);
+	free(name1);
 	network_close(existing_h->nhandle);
 	free_shandle(existing_h);
     } else {
@@ -1448,12 +1448,12 @@ player_connected(Objid old_id, Objid new_id, int is_newly_created)
 	/* network_connection_name is allowed to reuse the same string
 	 * storage, so we have to copy one of them.
 	 */
-	char *name1 = str_dup(network_connection_name(existing_h->nhandle));
+	char *name1 = strdup(network_connection_name(existing_h->nhandle));
 	oklog("REDIRECTED: %s, was %s, now %s\n",
 	      object_name(new_id),
 	      name1,
 	      network_connection_name(new_h->nhandle));
-	free_str(name1);
+	free(name1);
 	if (existing_h->print_messages)
 	    send_message(existing_listener, existing_h->nhandle,
 			 "redirect_from_msg",
@@ -1581,7 +1581,7 @@ read_active_connections(DbReader& r)
 int
 main(int argc, char **argv)
 {
-    char *this_program = str_dup(argv[0]);
+    char *this_program = strdup(argv[0]);
     const char *log_file = 0;
     const char *script_file = 0;
     const char *script_line = 0;
@@ -1778,7 +1778,7 @@ main(int argc, char **argv)
 
     db->shutdown();
 
-    free_str(this_program);
+    free(this_program);
 
     return 0;
 }
@@ -1847,7 +1847,7 @@ static package
 bf_shutdown(Var arglist, Byte next, void *vdata, Objid progr)
 {
     int nargs = arglist.v.list[0].v.num;
-    const char *message = (nargs >= 1 ? arglist.v.list[1].v.str : 0);
+    const char *message = (nargs >= 1 ? arglist.v.list[1].v.str.c_str() : 0);
 
     if (!db->is_wizard(progr)) {
 	free_var(arglist);
@@ -2060,7 +2060,7 @@ static package
 bf_notify(Var arglist, Byte next, void *vdata, Objid progr)
 {				/* (player, string [, no_flush]) */
     Objid conn = arglist.v.list[1].v.obj;
-    const char *line = arglist.v.list[2].v.str;
+    const char *line = arglist.v.list[2].v.str.c_str();
     int no_flush = (arglist.v.list[0].v.num > 2
 		    ? is_true(arglist.v.list[3])
 		    : 0);
@@ -2111,7 +2111,7 @@ static package
 bf_set_connection_option(Var arglist, Byte next, void *vdata, Objid progr)
 {				/* (conn, option, value) */
     Objid oid = arglist.v.list[1].v.obj;
-    const char *option = arglist.v.list[2].v.str;
+    const char *option = arglist.v.list[2].v.str.c_str();
     Var value = arglist.v.list[3];
     shandle *h = find_shandle(oid);
     enum error e = E_NONE;
@@ -2136,7 +2136,7 @@ bf_connection_options(Var arglist, Byte next, void *vdata, Objid progr)
 {				/* (conn [, opt-name]) */
     Objid oid = arglist.v.list[1].v.obj;
     int nargs = arglist.v.list[0].v.num;
-    const char *oname = (nargs >= 2 ? arglist.v.list[2].v.str : 0);
+    const char *oname = (nargs >= 2 ? arglist.v.list[2].v.str.c_str() : 0);
     shandle *h = find_shandle(oid);
     Var ans;
 

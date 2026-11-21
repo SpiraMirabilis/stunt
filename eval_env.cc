@@ -115,7 +115,7 @@ set_rt_env_obj(Var * env, int slot, Objid o)
 }
 
 void
-set_rt_env_str(Var * env, int slot, const char *s)
+set_rt_env_str(Var * env, int slot, Str s)
 {
     Var v;
     v.type = TYPE_STR;

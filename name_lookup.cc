@@ -109,9 +109,9 @@ ensure_buffer(char **buffer, int *buflen, int len)
 {
     if (len > *buflen) {
 	if (*buffer)
-	    myfree(*buffer, M_STRING);
+	    myfree(*buffer, M_ARRAY);
 	*buflen = len;
-	*buffer = (char *)mymalloc(len, M_STRING);
+	*buffer = (char *)mymalloc(len, M_ARRAY);
     }
 }
 

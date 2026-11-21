@@ -114,29 +114,76 @@ typedef enum Memory_Type {
 
 } Memory_Type;
 
-extern char *str_dup(const char *);
-extern const char *str_ref(const char *);
-
 extern void myfree(void *where, Memory_Type type);
 extern void *mymalloc(unsigned size, Memory_Type type);
 extern void *myrealloc(void *where, unsigned size, Memory_Type type);
 
-static inline void		/* XXX was extern, fix for non-gcc compilers */
-free_str(const char *s)
+/* A MOO string: a handle on reference-counted, immutable character data
+ * allocated with `M_STRING'.  The data is preceded by a header holding
+ * its length in bytes and the reference count, and followed by a NUL.
+ *
+ * `Str' is a plain value, like `Var': copying the handle does not take a
+ * reference.  Use `str_ref()' and `free_str()'.  It never converts
+ * implicitly to or from `const char *', so a pointer that is not a heap
+ * string cannot be passed where one is required.
+ *
+ * A null `Str' (`p == 0') stands for "no string" where a holder allows
+ * it.
+ */
+struct Str {
+    const char *p;
+
+    /* The characters, `bytes()' of them, followed by a NUL. */
+    const char *data() const { return p; }
+
+    /* The length in bytes. */
+    int bytes() const { return ((const int *) p)[-2]; }
+
+    /* The string as C text.  Stops at an embedded NUL. */
+    const char *c_str() const { return p; }
+
+    bool is_null() const { return p == 0; }
+
+    /* The same string object (not the same contents). */
+    bool same(Str other) const { return p == other.p; }
+
+    static Str null() { Str s; s.p = 0; return s; }
+};
+
+/* A new string holding a copy of the C string `s'.  A null pointer gives
+ * the empty string.
+ */
+extern Str str_dup(const char *s);
+
+/* A new string holding a copy of `len' bytes at `p'. */
+extern Str str_new(const char *p, int len);
+
+/* Building a string in place: `str_alloc(len)' returns an uninitialized
+ * buffer for `len' bytes, already NUL-terminated at `[len]'.  Fill it,
+ * then turn it into a string with `str_seal()'.  The buffer must not be
+ * written to afterwards.
+ */
+extern char *str_alloc(int len);
+static inline Str
+str_seal(char *buffer)
 {
-    if (delref(s) == 0)
-	myfree((void *) s, M_STRING);
+    Str s;
+    s.p = buffer;
+    return s;
 }
 
-#ifdef MEMO_STRLEN
-/*
- * Using the same mechanism as ref_count.h uses to hide Value ref counts,
- * keep a memozied strlen in the storage with the string.
- */
-#define memo_strlen(X)		((void)0, (((int *)(X))[-2]))
-#else
-#define memo_strlen(X)		strlen(X)
+static inline Str
+str_ref(Str s)
+{
+    addref(s.p);
+    return s;
+}
 
-#endif /* MEMO_STRLEN */
+static inline void
+free_str(Str s)
+{
+    if (delref(s.p) == 0)
+	myfree((void *) s.p, M_STRING);
+}
 
 #endif				/* Storage_h */

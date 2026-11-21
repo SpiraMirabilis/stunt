@@ -84,7 +84,7 @@ proto_make_listener(Var desc, int *fd, Var * canon, const char **name)
     if (desc.type != TYPE_STR)
 	return E_TYPE;
 
-    connect_file = desc.v.str;
+    connect_file = desc.v.str.c_str();
     s = socket(AF_UNIX, SOCK_STREAM, 0);
     if (s < 0) {
 	log_perror("Creating listening socket");

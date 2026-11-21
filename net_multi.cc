@@ -69,7 +69,7 @@ typedef struct nhandle {
     struct nhandle *next, **prev;
     server_handle shandle;
     int rfd, wfd;
-    char *name;
+    Str name;
     Stream *input;
     int last_input_was_CR;
     int input_suspended;
@@ -89,7 +89,7 @@ typedef struct nlistener {
     struct nlistener *next, **prev;
     server_listener slistener;
     int fd;
-    const char *name;
+    Str name;
 } nlistener;
 
 static nlistener *all_nlisteners = 0;
@@ -405,7 +405,7 @@ accept_new_connection(nlistener * l)
 
     switch (proto_accept_connection(l->fd, &rfd, &wfd, &host_name)) {
     case PA_OKAY:
-	make_new_connection(l->slistener, rfd, wfd, l->name, host_name, 0);
+	make_new_connection(l->slistener, rfd, wfd, l->name.c_str(), host_name, 0);
 	break;
 
     case PA_FULL:
@@ -414,7 +414,7 @@ accept_new_connection(nlistener * l)
 	if (proto_accept_connection(l->fd, &rfd, &wfd, &host_name) != PA_OKAY)
 	    errlog("Can't accept connection even by emptying pockets!\n");
 	else {
-	    nh.ptr = h = new_nhandle(rfd, wfd, l->name, host_name, 0);
+	    nh.ptr = h = new_nhandle(rfd, wfd, l->name.c_str(), host_name, 0);
 	    server_refuse_connection(l->slistener, nh);
 	    close_nhandle(h);
 	}
@@ -610,7 +610,7 @@ network_connection_name(network_handle nh)
 {
     nhandle *h = (nhandle *) nh.ptr;
 
-    return h->name;
+    return h->name.c_str();
 }
 
 void

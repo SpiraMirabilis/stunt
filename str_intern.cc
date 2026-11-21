@@ -8,7 +8,7 @@
 #ifdef STRING_INTERNING
 
 struct intern_entry {
-    const char *s;
+    Str s;
     unsigned hash;
     struct intern_entry *next;
 };
@@ -158,7 +158,7 @@ find_interned_string(const char *s, unsigned hash)
     
     for (p = intern_table[bucket]; p; p = p->next) {
         if (hash == p->hash) {
-            if (!strcmp(s, p->s)) {
+            if (!strcmp(s, p->s.c_str())) {
                 return p;
             }
         }
@@ -170,7 +170,7 @@ find_interned_string(const char *s, unsigned hash)
 /* Caller must addref s */
 
 static void
-add_interned_string(const char *s, unsigned hash)
+add_interned_string(Str s, unsigned hash)
 {
     int bucket = hash % intern_table_size;
     struct intern_entry *p;
@@ -221,12 +221,12 @@ intern_rehash(int new_size) {
 
 /* Make an immutable copy of s.  If there's an intern table open,
    possibly share storage. */
-const char *
+Str
 str_intern(const char *s)
 {
     struct intern_entry *e;
     unsigned hash;
-    const char *r;
+    Str r;
     
     if (s == NULL || *s == '\0') {
         /* str_dup already has a canonical empty string */
@@ -243,7 +243,7 @@ str_intern(const char *s)
     
     if (e != NULL) {
         intern_allocations_saved++;
-        intern_bytes_saved += memo_strlen(e->s);
+        intern_bytes_saved += e->s.bytes();
         return str_ref(e->s);
     }
     
@@ -260,7 +260,7 @@ str_intern(const char *s)
 
 #else /* STRING_INTERNING */
 
-const char *
+Str
 str_intern(const char *s)
 {
 	return str_dup(s);

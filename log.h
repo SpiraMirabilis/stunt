@@ -25,9 +25,9 @@ extern void set_log_file(FILE *);
 enum {LOG_NONE, LOG_INFO1, LOG_INFO2, LOG_INFO3, LOG_INFO4,
       LOG_NOTICE, LOG_WARNING, LOG_ERROR};
 
-extern void oklog(const char *,...);
-extern void errlog(const char *,...);
-extern void applog(int, const char *,...);
+extern void oklog(const char *,...) __attribute__((format(printf,1,2)));
+extern void errlog(const char *,...) __attribute__((format(printf,1,2)));
+extern void applog(int, const char *,...) __attribute__((format(printf,2,3)));
 extern void log_perror(const char *);
 
 extern void reset_command_history(void);

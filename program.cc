@@ -79,7 +79,7 @@ program_bytes(Program * p)
 
     count += sizeof(const char *) * p->num_var_names;
     for (i = 0; i < p->num_var_names; i++)
-	count += memo_strlen(p->var_names[i]) + 1;
+	count += p->var_names[i].bytes() + 1;
 
     return count;
 }

@@ -125,7 +125,7 @@ struct AnonObject;
 
 struct Var {
     union {
-	const char *str;	/* STR */
+	Str str;		/* STR */
 	int32 num;		/* NUM, CATCH, FINALLY */
 	Objid obj;		/* OBJ */
 	enum error err;		/* ERR */
@@ -138,7 +138,7 @@ struct Var {
     var_type type;
 
     friend Var str_dup_to_var(const char *s);
-    friend Var str_ref_to_var(const char *s);
+    friend Var str_ref_to_var(Str s);
 
     bool
     is_complex() {
@@ -204,7 +204,7 @@ str_dup_to_var(const char *s)
 }
 
 inline Var
-str_ref_to_var(const char *s)
+str_ref_to_var(Str s)
 {
     Var r;
 

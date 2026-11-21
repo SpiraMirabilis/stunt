@@ -79,7 +79,7 @@ parse_into_words(char *input, int *nwords)
     return words;
 }
 
-static char *
+static Str
 build_string(int argc, char *argv[])
 {
     int i, len = 0;
@@ -92,7 +92,7 @@ build_string(int argc, char *argv[])
     for (i = 1; i < argc; i++)
 	len += 1 + strlen(argv[i]);
 
-    str = (char *) mymalloc(len + 1, M_STRING);
+    str = str_alloc(len);
 
     strcpy(str, argv[0]);
     for (i = 1; i < argc; i++) {
@@ -100,7 +100,7 @@ build_string(int argc, char *argv[])
 	strcat(str, argv[i]);
     }
 
-    return str;
+    return str_seal(str);
 }
 
 #define MAXWORDS		500	/* maximum number of words in a line */
@@ -112,7 +112,7 @@ parse_into_wordlist(const char *command)
     int argc, i;
     char **argv;
     Var args;
-    char *s = str_dup(command);
+    char *s = strdup(command);
 
     argv = parse_into_words(s, &argc);
     args = new_list(argc);
@@ -120,7 +120,7 @@ parse_into_wordlist(const char *command)
 	args.v.list[i].type = TYPE_STR;
 	args.v.list[i].v.str = str_dup(argv[i - 1]);
     }
-    free_str(s);
+    free(s);
     return args;
 }
 
@@ -151,15 +151,14 @@ parse_command(const char *command, Objid user)
 
       finish_specials:
 	argstr = command + 1;
-	buf = (char *) mymalloc(strlen(argstr) + strlen(verb) + 2,
-				M_STRING);
+	buf = (char *) malloc(strlen(argstr) + strlen(verb) + 2);
 	strcpy(buf, verb);
 	strcat(buf, " ");
 	strcat(buf, argstr);
 	break;
 
     default:
-	buf = str_dup(command);
+	buf = strdup(command);
 	{			/* Skip past even complexly-quoted verbs */
 	    int in_quotes = 0;
 
@@ -180,7 +179,7 @@ parse_command(const char *command, Objid user)
     argv = parse_into_words(buf, &argc);
 
     if (argc == 0) {
-	free_str(buf);
+	free(buf);
 	return 0;
     }
     pc.verb = str_dup(argv[0]);
@@ -217,7 +216,7 @@ parse_command(const char *command, Objid user)
     if (pc.prep != PREP_NONE) {
 	pc.prepstr = build_string(pend - pstart + 1, argv + pstart);
 	pc.iobjstr = build_string(argc - (pend + 1), argv + (pend + 1));
-	pc.iobj = match_object(user, pc.iobjstr);
+	pc.iobj = match_object(user, pc.iobjstr.c_str());
     } else {
 	pc.prepstr = str_dup("");
 	pc.iobjstr = str_dup("");
@@ -230,10 +229,10 @@ parse_command(const char *command, Objid user)
 	pc.dobj = NOTHING;
     } else {
 	pc.dobjstr = build_string(dlen, argv + 1);
-	pc.dobj = match_object(user, pc.dobjstr);
+	pc.dobj = match_object(user, pc.dobjstr.c_str());
     }
 
-    free_str(buf);
+    free(buf);
 
     return &pc;
 }

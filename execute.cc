@@ -132,10 +132,10 @@ print_error_backtrace(const char *msg, void (*output) (const char *))
 
 	if (TYPE_OBJ == activ_stack[t].vloc.type)
 	    stream_printf(str, "#%d:%s", activ_stack[t].vloc.v.obj,
-		          activ_stack[t].verbname);
+		          activ_stack[t].verbname.c_str());
 	else
 	    stream_printf(str, "*anonymous*:%s",
-		          activ_stack[t].verbname);
+		          activ_stack[t].verbname.c_str());
 
 	if (equality(activ_stack[t].vloc, activ_stack[t]._this, 0)) {
 	    stream_add_string(str, " (this == ");
@@ -488,7 +488,7 @@ raise_error(package p, enum outcome *outcome)
     } else {			/* uncaught exception */
 	why = FIN_UNCAUGHT;
 	value = new_list(5);
-	value.v.list[5] = error_backtrace_list(p.u.raise.msg);
+	value.v.list[5] = error_backtrace_list(p.u.raise.msg.c_str());
 	handler_activ = 0;	/* get entire stack in list */
     }
     value.v.list[1] = p.u.raise.code;
@@ -583,7 +583,7 @@ free_activation(activation * ap, char data_too)
 /** Set up another activation for calling a verb
   does not change the vm in case of any error **/
 
-enum error call_verb2(Objid recv, const char *vname, Var _this, Var args, int do_pass);
+enum error call_verb2(Objid recv, Str vname, Var _this, Var args, int do_pass);
 
 /*
  * Historical interface for things which want to call with vname not
@@ -592,7 +592,7 @@ enum error call_verb2(Objid recv, const char *vname, Var _this, Var args, int do
 enum error
 call_verb(Objid recv, const char *vname_in, Var _this, Var args, int do_pass)
 {
-    const char *vname = str_dup(vname_in);
+    Str vname = str_dup(vname_in);
     enum error result;
 
     result = call_verb2(recv, vname, _this, args, do_pass);
@@ -602,12 +602,11 @@ call_verb(Objid recv, const char *vname_in, Var _this, Var args, int do_pass)
 }
 
 enum error
-call_verb2(Objid recv, const char *vname, Var _this, Var args, int do_pass)
+call_verb2(Objid recv, Str vname, Var _this, Var args, int do_pass)
 {
     /* if call succeeds, args will be consumed.  If call fails, args
        will NOT be consumed  -- it must therefore be freed by caller */
     /* vname will never be consumed */
-    /* vname *must* already be a MOO-string (as in str_ref-able) */
     /* `_this' will never be consumed */
 
     /* will only return E_MAXREC, E_INVIND, E_VERBNF, or E_NONE */
@@ -640,7 +639,7 @@ call_verb2(Objid recv, const char *vname, Var _this, Var args, int do_pass)
 	    int i, c;
 	    FOR_EACH(parent, parents, i, c) {
 		where = parent.v.obj;
-		h = db->find_callable_verb(Var::new_obj(where), vname);
+		h = db->find_callable_verb(Var::new_obj(where), vname.c_str());
 		if (h.has_value())
 		    break;
 	    }
@@ -654,7 +653,7 @@ call_verb2(Objid recv, const char *vname, Var _this, Var args, int do_pass)
 	    free_var(parents);
 	    if (!db->valid(where))
 		return E_INVIND;
-	    h = db->find_callable_verb(Var::new_obj(where), vname);
+	    h = db->find_callable_verb(Var::new_obj(where), vname.c_str());
 	}
 	else {
 	    free_var(parents);
@@ -663,9 +662,9 @@ call_verb2(Objid recv, const char *vname, Var _this, Var args, int do_pass)
     }
     else {
 	if (TYPE_ANON == _this.type && db->is_valid(_this))
-	    h = db->find_callable_verb(_this, vname);
+	    h = db->find_callable_verb(_this, vname.c_str());
 	else if (db->valid(recv))
-	    h = db->find_callable_verb(Var::new_obj(recv), vname);
+	    h = db->find_callable_verb(Var::new_obj(recv), vname.c_str());
 	else
 	    return E_INVIND;
     }
@@ -1060,13 +1059,13 @@ do {								\
 		} else if ((list.type == TYPE_LIST
 		       && (index.v.num < 1 || index.v.num > list.v.list[0].v.num /* size */))
 			|| (list.type == TYPE_STR
-		       && (index.v.num < 1 || index.v.num > (int) memo_strlen(list.v.str)))) {
+		       && (index.v.num < 1 || index.v.num > (int) list.v.str.bytes()))) {
 		    free_var(value);
 		    free_var(index);
 		    free_var(list);
 		    PUSH_ERROR(E_RANGE);
 		} else if (list.type == TYPE_STR
-			   && memo_strlen(value.v.str) != 1) {
+			   && value.v.str.bytes() != 1) {
 		    free_var(value);
 		    free_var(index);
 		    free_var(list);
@@ -1088,10 +1087,13 @@ do {								\
 			PUSH_ERROR_UNLESS_QUOTA(E_QUOTA);
 		    }
 		} else {	/* TYPE_STR */
-		    char *tmp_str = str_dup(list.v.str);
+		    int len = list.v.str.bytes();
+		    char *tmp_str = str_alloc(len);
+
+		    memcpy(tmp_str, list.v.str.data(), len);
 		    free_str(list.v.str);
-		    tmp_str[index.v.num - 1] = value.v.str[0];
-		    list.v.str = tmp_str;
+		    tmp_str[index.v.num - 1] = value.v.str.data()[0];
+		    list.v.str = str_seal(tmp_str);
 		    free_var(value);
 		    PUSH(list);
 		}
@@ -1179,7 +1181,7 @@ do {								\
 			comparison = ((int) lhs.v.err) - ((int) rhs.v.err);
 			break;
 		    case TYPE_STR:
-			comparison = mystrcasecmp(lhs.v.str, rhs.v.str);
+			comparison = mystrcasecmp(lhs.v.str.c_str(), rhs.v.str.c_str());
 			break;
 		    default:
 			errlog("RUN: Impossible type in comparison: %d\n",
@@ -1285,19 +1287,19 @@ do {								\
 		    ans = do_add(lhs, rhs);
 		else if (lhs.type == TYPE_STR && rhs.type == TYPE_STR) {
 		    char *str;
-		    int llen = memo_strlen(lhs.v.str);
-		    int flen = llen + memo_strlen(rhs.v.str);
+		    int llen = lhs.v.str.bytes();
+		    int flen = llen + rhs.v.str.bytes();
 
 		    if (server_int_option_cached(SVO_MAX_STRING_CONCAT)
 			< flen) {
 			ans.type = TYPE_ERR;
 			ans.v.err = E_QUOTA;
 		    } else {
-			str = (char *)mymalloc(flen + 1, M_STRING);
-			strcpy(str, lhs.v.str);
-			strcpy(str + llen, rhs.v.str);
+			str = str_alloc(flen);
+			strcpy(str, lhs.v.str.c_str());
+			strcpy(str + llen, rhs.v.str.c_str());
 			ans.type = TYPE_STR;
-			ans.v.str = str;
+			ans.v.str = str_seal(str);
 		    }
 		} else {
 		    ans.type = TYPE_ERR;
@@ -1400,7 +1402,7 @@ do {								\
 		    }
 		} else {	/* list.type == TYPE_STR */
 		    if (index.v.num <= 0
-			|| index.v.num > (int) memo_strlen(list.v.str)) {
+			|| index.v.num > (int) list.v.str.bytes()) {
 			free_var(index);
 			free_var(list);
 			PUSH_ERROR(E_RANGE);
@@ -1520,7 +1522,7 @@ do {								\
 			free_var(iterfrom);
 		    }
 		} else {
-		    int len = (base.type == TYPE_STR ? memo_strlen(base.v.str)
+		    int len = (base.type == TYPE_STR ? base.v.str.bytes()
 			       : base.v.list[0].v.num);
 		    if (from.v.num <= to.v.num
 			&& (from.v.num <= 0 || from.v.num > len
@@ -1579,7 +1581,7 @@ do {								\
 		    std::optional<PropRef> h;
 		    int built_in;
 
-		    h = db->find_property(obj, propname.v.str, &prop);
+		    h = db->find_property(obj, propname.v.str.c_str(), &prop);
 		    built_in = h ? h->built_in : BP_NONE;
 
 		    free_var(propname);
@@ -1612,7 +1614,7 @@ do {								\
 		    std::optional<PropRef> h;
 		    int built_in;
 
-		    h = db->find_property(obj, propname.v.str, &prop);
+		    h = db->find_property(obj, propname.v.str.c_str(), &prop);
 		    built_in = h ? h->built_in : BP_NONE;
 		    if (!h.has_value())
 			PUSH_ERROR(E_PROPNF);
@@ -1650,7 +1652,7 @@ do {								\
 		    enum error err = E_NONE;
 		    Objid progr = RUN_ACTIV.progr;
 
-		    h = db->find_property(obj, propname.v.str, 0);
+		    h = db->find_property(obj, propname.v.str.c_str(), 0);
 		    built_in = h ? h->built_in : BP_NONE;
 		    if (!h.has_value())
 			err = E_PROPNF;
@@ -1993,7 +1995,7 @@ do {								\
 			    }
 			} else {	/* TYPE_STR */
 			    Var res;
-			    if (from.v.num > memo_strlen(base.v.str) + 1 || to.v.num < 0) {
+			    if (from.v.num > base.v.str.bytes() + 1 || to.v.num < 0) {
 				free_var(to);
 				free_var(from);
 				free_var(base);
@@ -2001,7 +2003,7 @@ do {								\
 				PUSH_ERROR(E_RANGE);
 			    } else {
 				res = strrangeset(base, from.v.num, to.v.num, value);
-				if (memo_strlen(res.v.str) <= server_int_option_cached(SVO_MAX_STRING_CONCAT))
+				if (res.v.str.bytes() <= server_int_option_cached(SVO_MAX_STRING_CONCAT))
 				    PUSH(res);
 				else {
 				    free_var(res);
@@ -2020,7 +2022,7 @@ do {								\
 			item = RUN_ACTIV.base_rt_stack[i];
 			if (item.type == TYPE_STR) {
 			    v.type = TYPE_INT;
-			    v.v.num = memo_strlen(item.v.str) > 0 ? 1 : 0;
+			    v.v.num = item.v.str.bytes() > 0 ? 1 : 0;
 			    PUSH(v);
 			} else if (item.type == TYPE_LIST) {
 			    v.type = TYPE_INT;
@@ -2045,7 +2047,7 @@ do {								\
 			item = RUN_ACTIV.base_rt_stack[i];
 			if (item.type == TYPE_STR) {
 			    v.type = TYPE_INT;
-			    v.v.num = memo_strlen(item.v.str);
+			    v.v.num = item.v.str.bytes();
 			    PUSH(v);
 			} else if (item.type == TYPE_LIST) {
 			    v.type = TYPE_INT;
@@ -2273,7 +2275,7 @@ do {								\
 			    JUMP(lab);
 			} else if (BASE.type == TYPE_STR || BASE.type == TYPE_LIST) {
 			    int len = (BASE.type == TYPE_STR
-				       ? memo_strlen(BASE.v.str)
+				       ? BASE.v.str.bytes()
 				       : BASE.v.list[0].v.num);
 			    if (ITER.type == TYPE_NONE) {
 				free_var(ITER);
@@ -2335,7 +2337,7 @@ do {								\
 			    JUMP(lab);
 			} else if (BASE.type == TYPE_STR || BASE.type == TYPE_LIST) {
 			    int len = (BASE.type == TYPE_STR
-				       ? memo_strlen(BASE.v.str)
+				       ? BASE.v.str.bytes()
 				       : BASE.v.list[0].v.num);
 			    if (ITER.type == TYPE_NONE) {
 				free_var(ITER);
@@ -2714,7 +2716,7 @@ run_interpreter(char raise, enum error e,
 	i = args.v.list[0].v.num;
 	traceback = args.v.list[i];	/* traceback is always the last argument */
 	for (i = 1; i <= traceback.v.list[0].v.num; i++)
-	    notify(activ_stack[0].player, traceback.v.list[i].v.str);
+	    notify(activ_stack[0].player, traceback.v.list[i].v.str.c_str());
     }
     free_var(args);
     return ret;
@@ -2812,12 +2814,12 @@ do_server_verb_task(Var _this, const char *verb, Var args, const VerbRef& h,
 		    Objid player, const char *argstr, Var *result,
 		    int do_db_tracebacks)
 {
-    const char *names = db->verb_names(h);
+    Str names = db->verb_names(h);
     Program *program = db->verb_program(h);
     enum outcome ret;
 
     ret = do_server_program_task(_this, verb, args, h.definer,
-				 names, program,
+				 names.c_str(), program,
 				 db->verb_owner(h), db->verb_flags(h) & VF_DEBUG,
 				 player, argstr, result, do_db_tracebacks);
     free_str(names);
@@ -2968,7 +2970,7 @@ bf_call_function(Var arglist, Byte next, void *vdata, Objid progr)
     struct cf_state *s;
 
     if (next == 1) {		/* first call */
-	const char *fname = arglist.v.list[1].v.str;
+	const char *fname = arglist.v.list[1].v.str.c_str();
 
 	fnum = number_func_by_name(fname);
 	if (fnum == FUNC_NOT_FOUND) {
@@ -3029,9 +3031,9 @@ bf_raise(Var arglist, Byte next, void *vdata, Objid progr)
     package p;
     int nargs = arglist.v.list[0].v.num;
     Var code = var_ref(arglist.v.list[1]);
-    const char *msg = (nargs >= 2
-		       ? str_ref(arglist.v.list[2].v.str)
-		       : value2str(code));
+    Str msg = (nargs >= 2
+	       ? str_ref(arglist.v.list[2].v.str)
+	       : value2str(code));
     Var value;
 
     value = (nargs >= 3 ? var_ref(arglist.v.list[3]) : zero);
@@ -3107,9 +3109,9 @@ bf_read_http(Var arglist, Byte next, void *vdata, Objid progr)
     static Objid connection;
     int request;
 
-    if (!mystrcasecmp(arglist.v.list[1].v.str, "request"))
+    if (!mystrcasecmp(arglist.v.list[1].v.str.c_str(), "request"))
 	request = 1;
-    else if (!mystrcasecmp(arglist.v.list[1].v.str, "response"))
+    else if (!mystrcasecmp(arglist.v.list[1].v.str.c_str(), "response"))
 	request = 0;
     else {
 	free_var(arglist);
@@ -3288,8 +3290,8 @@ write_activ_as_pi(DbWriter& w, activation a)
     w.write_string("More");
     w.write_string("Parse");
     w.write_string("Infos");
-    w.write_string(a.verb);
-    w.write_string(a.verbname);
+    w.write_string(a.verb.c_str());
+    w.write_string(a.verbname.c_str());
 }
 
 int
@@ -3346,19 +3348,19 @@ read_activ_as_pi(DbReader& r, activation * a)
 }
 
 void
-write_rt_env(DbWriter& w, const char **var_names, Var * rt_env, unsigned size)
+write_rt_env(DbWriter& w, Str *var_names, Var * rt_env, unsigned size)
 {
     unsigned i;
 
     w.printf("%d variables\n", size);
     for (i = 0; i < size; i++) {
-	w.write_string(var_names[i]);
+	w.write_string(var_names[i].c_str());
 	w.write_var(rt_env[i]);
     }
 }
 
 int
-read_rt_env(DbReader& r, const char ***old_names, Var ** rt_env, int *old_size)
+read_rt_env(DbReader& r, Str **old_names, Var ** rt_env, int *old_size)
 {
     unsigned i;
 
@@ -3366,7 +3368,7 @@ read_rt_env(DbReader& r, const char ***old_names, Var ** rt_env, int *old_size)
 	errlog("READ_RT_ENV: Bad count.\n");
 	return 0;
     }
-    *old_names = (const char **) mymalloc((*old_size) * sizeof(char *),
+    *old_names = (Str *) mymalloc((*old_size) * sizeof(Str),
 					  M_NAMES);
     *rt_env = new_rt_env(*old_size);
 
@@ -3378,7 +3380,7 @@ read_rt_env(DbReader& r, const char ***old_names, Var ** rt_env, int *old_size)
 }
 
 Var *
-reorder_rt_env(Var * old_rt_env, const char **old_names,
+reorder_rt_env(Var * old_rt_env, Str *old_names,
 	       int old_size, Program * prog)
 {
     /* reorder old_rt_env, which is aligned according to old_names,
@@ -3397,7 +3399,7 @@ reorder_rt_env(Var * old_rt_env, const char **old_names,
 	int slot;
 
 	for (slot = 0; slot < old_size; slot++) {
-	    if (mystrcasecmp(old_names[slot], prog->var_names[i]) == 0)
+	    if (mystrcasecmp(old_names[slot].c_str(), prog->var_names[i].c_str()) == 0)
 		break;
 	}
 
@@ -3469,7 +3471,7 @@ read_activ(DbReader& r, activation * a, int which_vector)
 {
     DB_Version version;
     Var *old_rt_env;
-    const char **old_names;
+    Str *old_names;
     int old_size, stack_in_use;
     unsigned i;
     const char *func_name;
@@ -3511,7 +3513,7 @@ read_activ(DbReader& r, activation * a, int which_vector)
 	*(a->top_rt_stack++) = r.read_var();
 
     if (!read_activ_as_pi(r, a)) {
-	errlog("READ_ACTIV: Bad activ.\n", stack_in_use);
+	errlog("READ_ACTIV: Bad activ.\n");
 	return 0;
     }
     a->temp = r.read_var();

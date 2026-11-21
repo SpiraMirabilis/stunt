@@ -52,7 +52,7 @@ bf_verbs(Var arglist, Byte next, void *vdata, Objid progr)
 }
 
 static enum error
-validate_verb_info(Var v, Objid * owner, unsigned *flags, const char **names)
+validate_verb_info(Var v, Objid * owner, unsigned *flags, Str *names)
 {
     const char *s;
 
@@ -67,7 +67,7 @@ validate_verb_info(Var v, Objid * owner, unsigned *flags, const char **names)
     if (!db->valid(*owner))
 	return E_INVARG;
 
-    for (*flags = 0, s = v.v.list[2].v.str; *s; s++) {
+    for (*flags = 0, s = v.v.list[2].v.str.c_str(); *s; s++) {
 	switch (*s) {
 	case 'r':
 	case 'R':
@@ -90,13 +90,13 @@ validate_verb_info(Var v, Objid * owner, unsigned *flags, const char **names)
 	}
     }
 
-    *names = v.v.list[3].v.str;
-    while (**names == ' ')
-	(*names)++;
-    if (**names == '\0')
+    s = v.v.list[3].v.str.c_str();
+    while (*s == ' ')
+	s++;
+    if (*s == '\0')
 	return E_INVARG;
 
-    *names = str_dup(*names);
+    *names = str_dup(s);
 
     return E_NONE;
 }
@@ -141,9 +141,9 @@ validate_verb_args(Var v, db_arg_spec * dobj, db_prep_spec * prep,
 	  && v.v.list[3].type == TYPE_STR))
 	return E_TYPE;
 
-    if (!match_arg_spec(v.v.list[1].v.str, dobj)
-	|| !match_prep_spec(v.v.list[2].v.str, prep)
-	|| !match_arg_spec(v.v.list[3].v.str, iobj))
+    if (!match_arg_spec(v.v.list[1].v.str.c_str(), dobj)
+	|| !match_prep_spec(v.v.list[2].v.str.c_str(), prep)
+	|| !match_arg_spec(v.v.list[3].v.str.c_str(), iobj))
 	return E_INVARG;
 
     return E_NONE;
@@ -158,7 +158,7 @@ bf_add_verb(Var arglist, Byte next, void *vdata, Objid progr)
     Var result;
     Objid owner;
     unsigned flags;
-    const char *names;
+    Str names;
     db_arg_spec dobj, iobj;
     db_prep_spec prep;
     enum error e;
@@ -210,7 +210,7 @@ find_described_verb(Var obj, Var desc)
 	return db->find_indexed_verb(obj, desc.v.num);
     else {
 	int flag = server_flag_option("support_numeric_verbname_strings", 0);
-	return db->find_defined_verb(obj, desc.v.str, flag);
+	return db->find_defined_verb(obj, desc.v.str.c_str(), flag);
     }
 }
 
@@ -303,7 +303,7 @@ bf_set_verb_info(Var arglist, Byte next, void *vdata, Objid progr)
     Var info = arglist.v.list[3];
     Objid new_owner;
     unsigned new_flags;
-    const char *new_names;
+    Str new_names;
     enum error e;
     std::optional<VerbRef> h;
 
@@ -340,7 +340,7 @@ bf_set_verb_info(Var arglist, Byte next, void *vdata, Objid progr)
     return no_var_pack();
 }
 
-static const char *
+static Str
 unparse_arg_spec(db_arg_spec spec)
 {
     switch (spec) {
@@ -352,7 +352,7 @@ unparse_arg_spec(db_arg_spec spec)
 	return str_dup("this");
     default:
 	panic("UNPARSE_ARG_SPEC: Unknown db_arg_spec!");
-	return "";
+	return str_dup("");
     }
 }
 
@@ -527,7 +527,7 @@ static package
 bf_respond_to(Var arglist, Byte next, void *data, Objid progr)
 {
     Var object = arglist.v.list[1];
-    const char *verb = arglist.v.list[2].v.str;
+    const char *verb = arglist.v.list[2].v.str.c_str();
 
     if (!object.is_object()) {
 	free_var(arglist);

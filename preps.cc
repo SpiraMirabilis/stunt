@@ -102,7 +102,7 @@ build_prep_table(void)
 	    current_alias->nwords = nwords;
 	    current_alias->next = 0;
 	    for (j = 0; j < nwords; j++)
-		current_alias->words[j] = str_dup(words[j]);
+		current_alias->words[j] = strdup(words[j]);
 	    *prev = current_alias;
 	    prev = &current_alias->next;
 	}
@@ -151,13 +151,13 @@ match_prep(const char *prepname)
     char *buf, *s, first;
 
     /* `buf' keeps the allocated pointer; `s' may skip a leading '#'. */
-    buf = s = str_dup(prepname);
+    buf = s = strdup(prepname);
     first = s[0];
     if (first == '#')
 	first = (++s)[0];
     prep = (db_prep_spec)strtol(s, &ptr, 10);
     if (*ptr == '\0') {
-	free_str(buf);
+	free(buf);
 	if (!isdigit(first) || prep >= NPREPS)
 	    return PREP_NONE;
 	else
@@ -169,7 +169,7 @@ match_prep(const char *prepname)
 
     argv = parse_into_words(s, &argc);
     prep = find_prep(argc, argv, 0, 0);
-    free_str(buf);
+    free(buf);
     return prep;
 }
 

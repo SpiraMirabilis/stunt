@@ -86,7 +86,7 @@ FlatFileDatabase::priv_free_verbdefs(Object *o)
 	Verbdef *v = &o->verbdefs[i];
 
 	priv_free_program(v);
-	if (v->name)
+	if (!v->name.is_null())
 	    free_str(v->name);
     }
     if (o->verbdefs)
@@ -99,7 +99,7 @@ FlatFileDatabase::priv_free_verbdefs(Object *o)
 /*********** Verbs ***********/
 
 int
-FlatFileDatabase::add_verb(Var obj, const char *vnames, Objid owner, unsigned flags,
+FlatFileDatabase::add_verb(Var obj, Str vnames, Objid owner, unsigned flags,
 	    db_arg_spec dobj, db_prep_spec prep, db_arg_spec iobj)
 {
     Object *o = priv_dereference(obj);
@@ -133,7 +133,7 @@ FlatFileDatabase::find_verbdef_by_name(Object * o, const char *vname, int check_
     for (i = 0; i < o->nverbdefs; i++) {
 	Verbdef *v = &o->verbdefs[i];
 
-	if (verbcasecmp(v->name, vname)
+	if (verbcasecmp(v->name.c_str(), vname)
 	    && (!check_x_bit || (v->perms & VF_EXEC)))
 	    return i;
     }
@@ -170,7 +170,7 @@ FlatFileDatabase::delete_verb(const VerbRef& vr)
     need_all_programs(o);
 
     priv_free_program(v);
-    if (v->name)
+    if (!v->name.is_null())
 	free_str(v->name);
 
     o->nverbdefs--;
@@ -202,7 +202,7 @@ FlatFileDatabase::find_command_verb(Objid oid, const char *verb,
 	    db_arg_spec vdobj = (db_arg_spec)((v->perms >> DOBJSHIFT) & OBJMASK);
 	    db_arg_spec viobj = (db_arg_spec)((v->perms >> IOBJSHIFT) & OBJMASK);
 
-	    if (verbcasecmp(v->name, verb)
+	    if (verbcasecmp(v->name.c_str(), verb)
 		&& (vdobj == ASPEC_ANY || vdobj == dobj)
 		&& (v->prep == PREP_ANY || v->prep == prep)
 		&& (viobj == ASPEC_ANY || viobj == iobj)) {
@@ -431,7 +431,7 @@ FlatFileDatabase::find_callable_verb(Var recv, const char *verb)
 
 	for (vc = vc_table[bucket]; vc; vc = vc->next) {
 	    if (hash == vc->hash
-		&& o == vc->object && !mystrcasecmp(verb, vc->verbname)) {
+		&& o == vc->object && !mystrcasecmp(verb, vc->verbname.c_str())) {
 		/* we haaave a winnaaah */
 		if (vc->index >= 0) {
 		    verbcache_hit++;
@@ -497,7 +497,7 @@ FlatFileDatabase::find_defined_verb(Var obj, const char *vname, int allow_number
 	num = -1;
 
     for (i = 0; i < o->nverbdefs; i++)
-	if (i == num || verbcasecmp(o->verbdefs[i].name, vname))
+	if (i == num || verbcasecmp(o->verbdefs[i].name.c_str(), vname))
 	    return make_verb_ref(o, i);
 
     return std::nullopt;
@@ -514,20 +514,20 @@ FlatFileDatabase::find_indexed_verb(Var obj, unsigned index)
     return std::nullopt;
 }
 
-const char *
+Str
 FlatFileDatabase::verb_names(const VerbRef& vr)
 {
     return str_ref(verbdef_of(vr, "DB_VERB_NAMES")->name);
 }
 
 void
-FlatFileDatabase::set_verb_names(const VerbRef& vr, const char *names)
+FlatFileDatabase::set_verb_names(const VerbRef& vr, Str names)
 {
     Verbdef *v = verbdef_of(vr, "DB_SET_VERB_NAMES");
 
     priv_affected_callable_verb_lookup();
 
-    if (v->name)
+    if (!v->name.is_null())
 	free_str(v->name);
     v->name = names;
     note_changed_verb(priv_dereference(vr.definer), vr.index);

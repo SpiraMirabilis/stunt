@@ -153,7 +153,7 @@ FlatFileDatabase::read_verbdef(DbReader& r, Verbdef * v)
 void
 FlatFileDatabase::write_verbdef(DbWriter& w, Verbdef * v)
 {
-    w.write_string(v->name);
+    w.write_string(v->name.c_str());
     w.write_objid(v->owner);
     w.write_num(v->perms);
     w.write_num(v->prep);
@@ -162,14 +162,14 @@ FlatFileDatabase::write_verbdef(DbWriter& w, Verbdef * v)
 Propdef
 FlatFileDatabase::read_propdef(DbReader& r)
 {
-    const char *name = r.read_string_intern();
+    Str name = r.read_string_intern();
     return priv_new_propdef(name);
 }
 
 void
 FlatFileDatabase::write_propdef(DbWriter& w, Propdef * p)
 {
-    w.write_string(p->name);
+    w.write_string(p->name.c_str());
 }
 
 void
@@ -243,9 +243,9 @@ FlatFileDatabase::v4_read_object(DbReader& r)
 	o->propdefs.max_length = i;
 	for (i = 0; i < o->propdefs.cur_length; i++) {
 	    o->propdefs.l[i] = read_propdef(r);
-#define CHECK_PROP_NAME(PROPERTY, property) !mystrcasecmp(o->propdefs.l[i].name, #property) ||
+#define CHECK_PROP_NAME(PROPERTY, property) !mystrcasecmp(o->propdefs.l[i].name.c_str(), #property) ||
 	    if (BUILTIN_PROPERTIES(CHECK_PROP_NAME) 0)
-		oklog("DB_WARNING: Property #%d.%s has a reserved name\n", o->id, o->propdefs.l[i].name);
+		oklog("DB_WARNING: Property #%d.%s has a reserved name\n", o->id, o->propdefs.l[i].name.c_str());
 #undef CHECK_PROP
 	}
     }
@@ -323,9 +323,9 @@ FlatFileDatabase::ng_read_object(DbReader& r, int anonymous)
 	o->propdefs.max_length = i;
 	for (i = 0; i < o->propdefs.cur_length; i++) {
 	    o->propdefs.l[i] = read_propdef(r);
-#define CHECK_PROP_NAME(PROPERTY, property) !mystrcasecmp(o->propdefs.l[i].name, #property) ||
+#define CHECK_PROP_NAME(PROPERTY, property) !mystrcasecmp(o->propdefs.l[i].name.c_str(), #property) ||
 	    if (BUILTIN_PROPERTIES(CHECK_PROP_NAME) 0)
-		oklog("DB_WARNING: Property #%d.%s has a reserved name\n", o->id, o->propdefs.l[i].name);
+		oklog("DB_WARNING: Property #%d.%s has a reserved name\n", o->id, o->propdefs.l[i].name.c_str());
 #undef CHECK_PROP
 	}
     }
@@ -357,7 +357,7 @@ FlatFileDatabase::ng_write_object(DbWriter& w, Objid oid)
     o = priv_find_object(oid);
 
     w.printf("#%d\n", oid);
-    w.write_string(o->name);
+    w.write_string(o->name.c_str());
     w.write_num(o->flags);
 
     w.write_objid(o->owner);
@@ -591,7 +591,7 @@ FlatFileDatabase::ng_validate_hierarchies()
 			if (tmp.v.obj != NOTHING			\
 			    && !priv_find_object(tmp.v.obj)) {	\
 			    errlog("VALIDATE: #%d.%s = #%d <invalid> ... removed.\n", \
-			           oid, name, tmp);			\
+			           oid, name, tmp.v.obj);			\
 			    o->field = setremove(o->field, tmp);	\
 			}						\
 		    }							\
@@ -803,10 +803,10 @@ fmt_verb_name(void *data)
     if (!s)
 	s = new_stream(40);
 
-    const char *names = db->verb_names(*h);
+    Str names = db->verb_names(*h);
 
     unparse_value(s, h->definer);
-    stream_printf(s, ":%s", names);
+    stream_printf(s, ":%s", names.c_str());
     free_str(names);
 
     return reset_stream(s);
@@ -1208,8 +1208,8 @@ FlatFileDatabase::initialize(int *pargc, char ***pargv)
     if (*pargc < 2)
 	return 0;
 
-    input_db_name = str_dup((*pargv)[0]);
-    dump_db_name = str_dup((*pargv)[1]);
+    input_db_name = strdup((*pargv)[0]);
+    dump_db_name = strdup((*pargv)[1]);
     *pargc -= 2;
     *pargv += 2;
 
@@ -1309,6 +1309,6 @@ FlatFileDatabase::shutdown()
 {
     dump_database(DUMP_SHUTDOWN);
 
-    free_str(input_db_name);
-    free_str(dump_db_name);
+    free(input_db_name);
+    free(dump_db_name);
 }

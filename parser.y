@@ -369,7 +369,7 @@ expr:
 	| tSTRING
 		{
 		    $$ = alloc_var(TYPE_STR);
-		    $$->e.var.v.str = $1;
+		    $$->e.var.v.str = str_seal($1);
 		}
 	| tOBJECT
 		{
@@ -392,14 +392,14 @@ expr:
 		    Expr *obj = alloc_var(TYPE_OBJ);
 		    Expr *prop = alloc_var(TYPE_STR);
 		    obj->e.var.v.obj = 0;
-		    prop->e.var.v.str = $2;
+		    prop->e.var.v.str = str_seal($2);
 		    $$ = alloc_binary(EXPR_PROP, obj, prop);
 		}
 	| expr '.' tID
 		{
 		    /* Treat foo.bar like foo.("bar") for simplicity */
 		    Expr *prop = alloc_var(TYPE_STR);
-		    prop->e.var.v.str = $3;
+		    prop->e.var.v.str = str_seal($3);
 		    $$ = alloc_binary(EXPR_PROP, $1, prop);
 		}
 	| expr '.' '(' expr ')'
@@ -410,7 +410,7 @@ expr:
 		{
 		    /* treat foo:bar(args) like foo:("bar")(args) */
 		    Expr *verb = alloc_var(TYPE_STR);
-		    verb->e.var.v.str = $3;
+		    verb->e.var.v.str = str_seal($3);
 		    $$ = alloc_verb($1, verb, $5);
 		}
 	| '$' tID '(' arglist ')'
@@ -419,7 +419,7 @@ expr:
 		    Expr *obj = alloc_var(TYPE_OBJ);
 		    Expr *verb = alloc_var(TYPE_STR);
 		    obj->e.var.v.obj = 0;
-		    verb->e.var.v.str = $2;
+		    verb->e.var.v.str = str_seal($2);
 		    $$ = alloc_verb(obj, verb, $4);
 		}
 	| expr ':' '(' expr ')' '(' arglist ')'
@@ -491,7 +491,7 @@ expr:
 			Expr           *fname = alloc_var(TYPE_STR);
 			Arg_List       *a = alloc_arg_list(ARG_NORMAL, fname);
 
-			fname->e.var.v.str = $1;
+			fname->e.var.v.str = str_seal($1);
 			a->next = $3;
 			warning("Unknown built-in function: ", $1);
 			$$->e.call.func = number_func_by_name("call_function");
@@ -1123,7 +1123,7 @@ push_loop_name(const char *name)
     struct loop_entry *entry = (struct loop_entry *)mymalloc(sizeof(struct loop_entry), M_AST);
 
     entry->next = loop_stack;
-    entry->name = (name ? str_dup(name) : 0);
+    entry->name = (name ? strdup(name) : 0);
     entry->is_barrier = 0;
     loop_stack = entry;
 }
@@ -1140,7 +1140,7 @@ pop_loop_name(void)
 
 	loop_stack = loop_stack->next;
 	if (entry->name)
-	    free_str(entry->name);
+	    free((void *) entry->name);
 	myfree(entry, M_AST);
     }
 }
@@ -1226,7 +1226,7 @@ parse_program(DB_Version version, Parser_Client c, void *data)
 
 	    loop_stack = loop_stack->next;
 	    if (entry->name)
-		free_str(entry->name);
+		free((void *) entry->name);
 	    myfree(entry, M_AST);
 	}
     }
@@ -1242,10 +1242,10 @@ parse_program(DB_Version version, Parser_Client c, void *data)
 	    unsigned i;
 
 	    for (i = first_user_slot(version); i < local_names->size; i++) {
-		const char	*name = local_names->names[i];
+		Str	name = local_names->names[i];
 	    
-		if (find_keyword(name)) { /* Got one... */
-		    stream_add_string(token_stream, name);
+		if (find_keyword(name.c_str())) { /* Got one... */
+		    stream_add_string(token_stream, name.c_str());
 		    do {
 			stream_add_char(token_stream, '_');
 		    } while (find_name(local_names,
@@ -1299,7 +1299,7 @@ my_getc(void *data)
     code = state->code;
     if (task_timed_out  ||  state->cur_string > code.v.list[0].v.num)
 	return EOF;
-    else if (!(c = code.v.list[state->cur_string].v.str[state->cur_char])) {
+    else if (!(c = code.v.list[state->cur_string].v.str.c_str()[state->cur_char])) {
 	state->cur_string++;
 	state->cur_char = 0;
 	return '\n';

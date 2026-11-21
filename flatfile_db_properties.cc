@@ -31,12 +31,12 @@
 #include "utils.h"
 
 Propdef
-FlatFileDatabase::priv_new_propdef(const char *name)
+FlatFileDatabase::priv_new_propdef(Str name)
 {
     Propdef newprop;
 
     newprop.name = str_ref(name);
-    newprop.hash = str_hash(name);
+    newprop.hash = str_hash(name.c_str());
     return newprop;
 }
 
@@ -77,7 +77,7 @@ FlatFileDatabase::property_defined_at(const char *pname, int phash, Object *o)
 
     for (i = 0; i < length; i++)
 	if (props->l[i].hash == phash
-	    && !mystrcasecmp(props->l[i].name, pname))
+	    && !mystrcasecmp(props->l[i].name.c_str(), pname))
 	    return 1;
 
     return 0;
@@ -96,7 +96,7 @@ FlatFileDatabase::property_defined_at_or_below(const char *pname, int phash, Obj
 
     for (i = 0; i < length; i++)
 	if (props->l[i].hash == phash
-	    && !mystrcasecmp(props->l[i].name, pname))
+	    && !mystrcasecmp(props->l[i].name.c_str(), pname))
 	    return 1;
 
     Var children = o->children;
@@ -171,7 +171,7 @@ FlatFileDatabase::insert_prop_recursively(Objid root, int prop_pos, Pval pv)
 }
 
 int
-FlatFileDatabase::add_propdef(Var obj, const char *pname, Var value, Objid owner,
+FlatFileDatabase::add_propdef(Var obj, Str pname, Var value, Objid owner,
 	       unsigned flags)
 {
     Object *o;
@@ -180,8 +180,8 @@ FlatFileDatabase::add_propdef(Var obj, const char *pname, Var value, Objid owner
 
     o = priv_dereference(obj);
 
-    if (find_property(obj, pname, 0)
-	|| property_defined_at_or_below(pname, str_hash(pname), o))
+    if (find_property(obj, pname.c_str(), 0)
+	|| property_defined_at_or_below(pname.c_str(), str_hash(pname.c_str()), o))
 	return 0;
 
     need_subtree(obj);		/* their property layouts change */
@@ -217,7 +217,7 @@ FlatFileDatabase::add_propdef(Var obj, const char *pname, Var value, Objid owner
 }
 
 int
-FlatFileDatabase::rename_propdef(Var obj, const char *old, const char *_new)
+FlatFileDatabase::rename_propdef(Var obj, const char *old, Str _new)
 {
     Object *o = priv_dereference(obj);
     Proplist *props = &(o->propdefs);
@@ -229,16 +229,16 @@ FlatFileDatabase::rename_propdef(Var obj, const char *old, const char *_new)
 	Propdef p;
 
 	p = props->l[i];
-	if (p.hash == hash && !mystrcasecmp(p.name, old)) {
-	    if (mystrcasecmp(old, _new) != 0) {	/* not changing just the case */
-		if (find_property(obj, _new, 0)
-		    || property_defined_at_or_below(_new, str_hash(_new), o))
+	if (p.hash == hash && !mystrcasecmp(p.name.c_str(), old)) {
+	    if (mystrcasecmp(old, _new.c_str()) != 0) {	/* not changing just the case */
+		if (find_property(obj, _new.c_str(), 0)
+		    || property_defined_at_or_below(_new.c_str(), str_hash(_new.c_str()), o))
 		    return 0;
 	    }
 	    need_subtree(obj);	/* stored values are found by name */
 	    free_str(props->l[i].name);
 	    props->l[i].name = str_ref(_new);
-	    props->l[i].hash = str_hash(_new);
+	    props->l[i].hash = str_hash(_new.c_str());
 	    note_changed(o, CH_PROPDEFS);
 
 	    return 1;
@@ -319,10 +319,10 @@ FlatFileDatabase::delete_propdef(Var obj, const char *pname)
 	Propdef p;
 
 	p = props->l[i];
-	if (p.hash == hash && !mystrcasecmp(p.name, pname)) {
+	if (p.hash == hash && !mystrcasecmp(p.name.c_str(), pname)) {
 	    need_subtree(obj);	/* their property layouts change */
 
-	    if (p.name)
+	    if (!p.name.is_null())
 		free_str(p.name);
 
 	    if (max > 8 && props->cur_length <= ((max * 3) / 8)) {
@@ -501,7 +501,7 @@ FlatFileDatabase::find_property(Var obj, const char *name, Var *value)
     n = 0;
 
     for (i = 0; i < length; i++, n++) {
-	if (defs[i].hash == hash && !mystrcasecmp(defs[i].name, name)) {
+	if (defs[i].hash == hash && !mystrcasecmp(defs[i].name.c_str(), name)) {
 		definer = o;
 		slot = n;
 		goto done;
@@ -522,7 +522,7 @@ FlatFileDatabase::find_property(Var obj, const char *name, Var *value)
 	length = props->cur_length;
 
 	for (i = 0; i < length; i++, n++) {
-	    if (defs[i].hash == hash && !mystrcasecmp(defs[i].name, name)) {
+	    if (defs[i].hash == hash && !mystrcasecmp(defs[i].name.c_str(), name)) {
 		definer = t;
 		slot = n;
 		goto done;
@@ -768,7 +768,7 @@ FlatFileDatabase::priv_check_properties_for_chparent(Var obj, Var parents, Var a
 	props = &o2->propdefs;
 
 	for (x = 0; x < props->cur_length; x++) {
-	    if (property_defined_at_or_below(props->l[x].name,
+	    if (property_defined_at_or_below(props->l[x].name.c_str(),
 					     props->l[x].hash,
 					     o)) {
 		free_var(ancestors);
@@ -778,7 +778,7 @@ FlatFileDatabase::priv_check_properties_for_chparent(Var obj, Var parents, Var a
 	    if (has_kids) {
 		FOR_EACH(obj, anon_kids, i2, c2) {
 		    o3 = priv_dereference(obj);
-		    if (property_defined_at(props->l[x].name,
+		    if (property_defined_at(props->l[x].name.c_str(),
 					    props->l[x].hash,
 					    o3)) {
 			free_var(ancestors);
@@ -800,7 +800,7 @@ FlatFileDatabase::priv_check_properties_for_chparent(Var obj, Var parents, Var a
 		continue;
 	    o3 = priv_dereference(obj);
 	    for (x = 0; x < props->cur_length; x++) {
-		if (property_defined_at(props->l[x].name,
+		if (property_defined_at(props->l[x].name.c_str(),
 					props->l[x].hash,
 					o3)) {
 		    free_var(ancestors);

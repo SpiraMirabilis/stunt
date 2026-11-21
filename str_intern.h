@@ -14,12 +14,14 @@
 #ifndef Str_Intern_h
 #define Str_Intern_h
 
+#include "storage.h"
+
 /* 0 for a default size */
 extern void str_intern_open(int table_size);
 extern void str_intern_close(void);
 
 /* Make an immutable copy of s.  If there's an intern table open,
    possibly share storage. */
-extern const char *str_intern(const char *s);
+extern Str str_intern(const char *s);
 
 #endif

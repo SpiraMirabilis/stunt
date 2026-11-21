@@ -365,7 +365,7 @@ stream_add_tostr(Stream * s, Var v)
 	stream_printf(s, "#%d", v.v.obj);
 	break;
     case TYPE_STR:
-	stream_add_string(s, v.v.str);
+	stream_add_string(s, v.v.str.c_str());
 	break;
     case TYPE_ERR:
 	stream_add_string(s, unparse_error(v.v.err));
@@ -387,7 +387,7 @@ stream_add_tostr(Stream * s, Var v)
     }
 }
 
-const char *
+Str
 value2str(Var value)
 {
     if (value.type == TYPE_STR) {
@@ -438,7 +438,7 @@ unparse_value(Stream * s, Var v)
 	break;
     case TYPE_STR:
 	{
-	    const char *str = v.v.str;
+	    const char *str = v.v.str.c_str();
 
 	    stream_add_char(s, '"');
 	    while (*str) {
@@ -514,8 +514,8 @@ strrangeset(Var base, int from, int to, Var value)
 {
     /* base and value are free'd */
     int index, offset = 0;
-    int val_len = memo_strlen(value.v.str);
-    int base_len = memo_strlen(base.v.str);
+    int val_len = value.v.str.bytes();
+    int base_len = base.v.str.bytes();
     int lenleft = (from > 1) ? from - 1 : 0;
     int lenmiddle = val_len;
     int lenright = (base_len > to) ? base_len - to : 0;
@@ -523,18 +523,19 @@ strrangeset(Var base, int from, int to, Var value)
 
     Var ans;
     char *s;
+    const char *b = base.v.str.data(), *v = value.v.str.data();
 
     ans.type = TYPE_STR;
-    s = (char *)mymalloc(sizeof(char) * (newsize + 1), M_STRING);
+    s = str_alloc(newsize);
 
     for (index = 0; index < lenleft; index++)
-	s[offset++] = base.v.str[index];
+	s[offset++] = b[index];
     for (index = 0; index < lenmiddle; index++)
-	s[offset++] = value.v.str[index];
+	s[offset++] = v[index];
     for (index = 0; index < lenright; index++)
-	s[offset++] = base.v.str[index + to];
+	s[offset++] = b[index + to];
     s[offset] = '\0';
-    ans.v.str = s;
+    ans.v.str = str_seal(s);
     free_var(base);
     free_var(value);
     return ans;
@@ -550,12 +551,12 @@ substr(Var str, int lower, int upper)
 	r.v.str = str_dup("");
     else {
 	int loop, index = 0;
-	char *s = (char *)mymalloc(upper - lower + 2, M_STRING);
+	char *s = str_alloc(upper - lower + 1);
 
 	for (loop = lower - 1; loop < upper; loop++)
-	    s[index++] = str.v.str[loop];
+	    s[index++] = str.v.str.data()[loop];
 	s[index] = '\0';
-	r.v.str = s;
+	r.v.str = str_seal(s);
     }
     free_var(str);
     return r;
@@ -568,9 +569,9 @@ strget(Var str, int i)
     char *s;
 
     r.type = TYPE_STR;
-    s = str_dup(" ");
-    s[0] = str.v.str[i - 1];
-    r.v.str = s;
+    s = str_alloc(1);
+    s[0] = str.v.str.data()[i - 1];
+    r.v.str = str_seal(s);
     return r;
 }
 
@@ -605,7 +606,7 @@ bf_length(Var arglist, Byte next, void *vdata, Objid progr)
 	break;
     case TYPE_STR:
 	r.type = TYPE_INT;
-	r.v.num = memo_strlen(arglist.v.list[1].v.str);
+	r.v.num = arglist.v.list[1].v.str.bytes();
 	break;
     default:
 	free_var(arglist);
@@ -765,7 +766,7 @@ bf_strsub(Var arglist, Byte next, void *vdata, Objid progr)
 
     if (arglist.v.list[0].v.num == 4)
 	case_matters = is_true(arglist.v.list[4]);
-    if (arglist.v.list[2].v.str[0] == '\0') {
+    if (arglist.v.list[2].v.str.c_str()[0] == '\0') {
 	free_var(arglist);
 	return make_error_pack(E_INVARG);
     }
@@ -773,8 +774,8 @@ bf_strsub(Var arglist, Byte next, void *vdata, Objid progr)
     TRY_STREAM;
     try {
 	Var r;
-	stream_add_strsub(s, arglist.v.list[1].v.str, arglist.v.list[2].v.str,
-			  arglist.v.list[3].v.str, case_matters);
+	stream_add_strsub(s, arglist.v.list[1].v.str.c_str(), arglist.v.list[2].v.str.c_str(),
+			  arglist.v.list[3].v.str.c_str(), case_matters);
 	r.type = TYPE_STR;
 	r.v.str = str_dup(stream_contents(s));
 	p = make_var_pack(r);
@@ -800,7 +801,7 @@ bf_strcmp(Var arglist, Byte next, void *vdata, Objid progr)
     Var r;
 
     r.type = TYPE_INT;
-    r.v.num = signum(strcmp(arglist.v.list[1].v.str, arglist.v.list[2].v.str));
+    r.v.num = signum(strcmp(arglist.v.list[1].v.str.c_str(), arglist.v.list[2].v.str.c_str()));
     free_var(arglist);
     return make_var_pack(r);
 }
@@ -814,9 +815,9 @@ bf_strtr(Var arglist, Byte next, void *vdata, Objid progr)
     if (arglist.v.list[0].v.num > 3)
 	case_matters = is_true(arglist.v.list[4]);
     r.type = TYPE_STR;
-    r.v.str = str_dup(strtr(arglist.v.list[1].v.str, memo_strlen(arglist.v.list[1].v.str),
-			    arglist.v.list[2].v.str, memo_strlen(arglist.v.list[2].v.str),
-			    arglist.v.list[3].v.str, memo_strlen(arglist.v.list[3].v.str),
+    r.v.str = str_dup(strtr(arglist.v.list[1].v.str.c_str(), arglist.v.list[1].v.str.bytes(),
+			    arglist.v.list[2].v.str.c_str(), arglist.v.list[2].v.str.bytes(),
+			    arglist.v.list[3].v.str.c_str(), arglist.v.list[3].v.str.bytes(),
 			    case_matters));
     free_var(arglist);
     return make_var_pack(r);
@@ -838,8 +839,8 @@ bf_index(Var arglist, Byte next, void *vdata, Objid progr)
 	return make_error_pack(E_INVARG);
     }
     r.type = TYPE_INT;
-    r.v.num = strindex(arglist.v.list[1].v.str + offset, memo_strlen(arglist.v.list[1].v.str) - offset,
-		       arglist.v.list[2].v.str, memo_strlen(arglist.v.list[2].v.str),
+    r.v.num = strindex(arglist.v.list[1].v.str.c_str() + offset, arglist.v.list[1].v.str.bytes() - offset,
+		       arglist.v.list[2].v.str.c_str(), arglist.v.list[2].v.str.bytes(),
 		       case_matters);
 
     free_var(arglist);
@@ -863,8 +864,8 @@ bf_rindex(Var arglist, Byte next, void *vdata, Objid progr)
 	return make_error_pack(E_INVARG);
     }
     r.type = TYPE_INT;
-    r.v.num = strrindex(arglist.v.list[1].v.str, memo_strlen(arglist.v.list[1].v.str) + offset,
-			arglist.v.list[2].v.str, memo_strlen(arglist.v.list[2].v.str),
+    r.v.num = strrindex(arglist.v.list[1].v.str.c_str(), arglist.v.list[1].v.str.bytes() + offset,
+			arglist.v.list[2].v.str.c_str(), arglist.v.list[2].v.str.bytes(),
 			case_matters);
 
     free_var(arglist);
@@ -968,7 +969,7 @@ get_pattern(const char *string, int case_matters)
 	     * the compilation succeeds.
 	     */
 	    if (entry->string) {
-		free_str(entry->string);
+		free(entry->string);
 		free_pattern(entry->pattern);
 	    }
 	    entry->pattern = new_pattern(string, case_matters);
@@ -976,7 +977,7 @@ get_pattern(const char *string, int case_matters)
 	    if (!entry->pattern.ptr)
 		entry->string = 0;
 	    else
-		entry->string = str_dup(string);
+		entry->string = strdup(string);
 	    break;
 	} else {
 	    /* not done searching the cache... */
@@ -1000,8 +1001,8 @@ do_match(Var arglist, int reverse)
     Var ans;
     Match_Indices regs[10];
 
-    subject = arglist.v.list[1].v.str;
-    pattern = arglist.v.list[2].v.str;
+    subject = arglist.v.list[1].v.str.c_str();
+    pattern = arglist.v.list[2].v.str.c_str();
     pat = get_pattern(pattern, (arglist.v.list[0].v.num == 3
 				&& is_true(arglist.v.list[3])));
 
@@ -1021,7 +1022,7 @@ do_match(Var arglist, int reverse)
 	    ans.v.list[1].v.num = regs[0].start;
 	    ans.v.list[2].v.num = regs[0].end;
 	    ans.v.list[3] = new_list(9);
-	    ans.v.list[4].v.str = str_ref(subject);
+	    ans.v.list[4].v.str = str_ref(arglist.v.list[1].v.str);
 	    for (i = 1; i <= 9; i++) {
 		ans.v.list[3].v.list[i] = new_list(2);
 		ans.v.list[3].v.list[i].v.list[1].type = TYPE_INT;
@@ -1081,7 +1082,6 @@ invalid_pair(int num1, int num2, int max)
 int
 check_subs_list(Var subs)
 {
-    const char *subj;
     int subj_length, loop;
 
     if (subs.type != TYPE_LIST || subs.v.list[0].v.num != 4
@@ -1091,8 +1091,7 @@ check_subs_list(Var subs)
 	|| subs.v.list[3].v.list[0].v.num != 9
 	|| subs.v.list[4].type != TYPE_STR)
 	return 1;
-    subj = subs.v.list[4].v.str;
-    subj_length = memo_strlen(subj);
+    subj_length = subs.v.list[4].v.str.bytes();
     if (invalid_pair(subs.v.list[1].v.num, subs.v.list[2].v.num,
 		     subj_length))
 	return 1;
@@ -1121,15 +1120,15 @@ bf_substitute(Var arglist, Byte next, void *vdata, Objid progr)
     Stream *s;
     char c = '\0';
 
-    _template = arglist.v.list[1].v.str;
-    template_length = memo_strlen(_template);
+    _template = arglist.v.list[1].v.str.c_str();
+    template_length = arglist.v.list[1].v.str.bytes();
     subs = arglist.v.list[2];
 
     if (check_subs_list(subs)) {
 	free_var(arglist);
 	return make_error_pack(E_INVARG);
     }
-    subject = subs.v.list[4].v.str;
+    subject = subs.v.list[4].v.str.c_str();
 
     s = new_stream(template_length);
     TRY_STREAM;
@@ -1185,7 +1184,7 @@ static package
 bf_decode_binary(Var arglist, Byte next, void *vdata, Objid progr)
 {
     int length;
-    const char *bytes = binary_to_raw_bytes(arglist.v.list[1].v.str, &length);
+    const char *bytes = binary_to_raw_bytes(arglist.v.list[1].v.str.c_str(), &length);
     int nargs = arglist.v.list[0].v.num;
     int fully = (nargs >= 2 && is_true(arglist.v.list[2]));
     Var r;
@@ -1265,7 +1264,7 @@ encode_binary(Stream * s, Var v)
 	stream_add_char(s, (char) v.v.num);
 	break;
     case TYPE_STR:
-	stream_add_string(s, v.v.str);
+	stream_add_string(s, v.v.str.c_str());
 	break;
     case TYPE_LIST:
 	for (i = 1; i <= v.v.list[0].v.num; i++)

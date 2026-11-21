@@ -53,17 +53,17 @@ static int
 match_proc(struct match_data *d, Objid oid)
 {
     Var names = aliases(oid);
-    const char *objname = db->object_name(oid);
+    Str objname = db->object_name(oid);
     int i, result = 0;
     const char *name;
 
     for (i = 0; i <= names.v.list[0].v.num; i++) {
 	if (i == 0)
-	    name = objname;
+	    name = objname.c_str();
 	else if (names.v.list[i].type != TYPE_STR)
 	    continue;
 	else
-	    name = names.v.list[i].v.str;
+	    name = names.v.list[i].v.str.c_str();
 
 	if (!mystrncasecmp(name, d->name, d->lname)) {
 	    if (name[d->lname] == '\0') {	/* exact match */

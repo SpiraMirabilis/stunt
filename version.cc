@@ -173,12 +173,12 @@ server_version_full(Var arg)
     if (!version_structure) {
 	init_version_structure();
     }
-    if (arg.type != TYPE_STR || arg.v.str[0] == '\0' ) {
+    if (arg.type != TYPE_STR || arg.v.str.c_str()[0] == '\0' ) {
 	r.type   = TYPE_LIST;
 	r.v.list = version_structure;
 	return var_ref(r);
     }
-    s = arg.v.str;
+    s = arg.v.str.c_str();
     tree = version_structure;
     for (;;) {
 	/* invariants:
@@ -194,15 +194,15 @@ server_version_full(Var arg)
 	    default:
 		break;
 	    case TYPE_STR:
-		if (memo_strlen(tree[0].v.str) == e - s &&
-		    strncmp(tree[0].v.str, s, e - s) == 0)
+		if (tree[0].v.str.bytes() == e - s &&
+		    strncmp(tree[0].v.str.c_str(), s, e - s) == 0)
 		    goto found;
 		break;
 	    case TYPE_LIST:
 		if (tree[0].v.list[0].v.num == 2 &&
 		    tree[0].v.list[1].type == TYPE_STR &&
-		    memo_strlen(tree[0].v.list[1].v.str) == e - s &&
-		    strncmp(tree[0].v.list[1].v.str, s, e - s) == 0) {
+		    tree[0].v.list[1].v.str.bytes() == e - s &&
+		    strncmp(tree[0].v.list[1].v.str.c_str(), s, e - s) == 0) {
 
 		    if (tree[0].v.list[0].v.num > 1)
 			tree = tree[0].v.list + 2;

@@ -23,17 +23,17 @@
 #include "structures.h"
 
 typedef struct {
-    const char *verb;		/* verb (as typed by player) */
-    const char *argstr;		/* arguments to verb */
+    Str verb;		/* verb (as typed by player) */
+    Str argstr;		/* arguments to verb */
     Var args;			/* arguments to the verb */
 
-    const char *dobjstr;	/* direct object string */
+    Str dobjstr;	/* direct object string */
     Objid dobj;			/* direct object */
 
-    const char *prepstr;	/* preposition string */
+    Str prepstr;	/* preposition string */
     db_prep_spec prep;		/* preposition identifier */
 
-    const char *iobjstr;	/* indirect object string */
+    Str iobjstr;	/* indirect object string */
     Objid iobj;			/* indirect object */
 } Parsed_Command;
 

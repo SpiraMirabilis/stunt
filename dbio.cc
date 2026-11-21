@@ -195,7 +195,7 @@ DbReader::read_string()
 	return _buffer;
 }
 
-const char *
+Str
 DbReader::read_string_intern()
 {
     return str_intern(read_string());
@@ -403,7 +403,7 @@ DbWriter::write_var(Var v)
     case TYPE_NONE:
 	break;
     case TYPE_STR:
-	write_string(v.v.str);
+	write_string(v.v.str.c_str());
 	break;
     case TYPE_OBJ:
     case TYPE_ERR:

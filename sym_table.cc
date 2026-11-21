@@ -31,7 +31,7 @@ new_names(unsigned max_size)
 {
     Names *names = (Names *)mymalloc(sizeof(Names), M_NAMES);
 
-    names->names = (const char **)mymalloc(sizeof(char *) * max_size, M_NAMES);
+    names->names = (Str *)mymalloc(sizeof(Str) * max_size, M_NAMES);
     names->max_size = max_size;
     names->size = 0;
 
@@ -116,7 +116,7 @@ find_name(Names * names, const char *str)
     unsigned i;
 
     for (i = 0; i < names->size; i++)
-	if (!mystrcasecmp(names->names[i], str))
+	if (!mystrcasecmp(names->names[i].c_str(), str))
 	    return i;
     return -1;
 }
@@ -127,7 +127,7 @@ find_or_add_name(Names ** names, const char *str)
     unsigned i;
 
     for (i = 0; i < (*names)->size; i++)
-	if (!mystrcasecmp((*names)->names[i], str)) {	/* old name */
+	if (!mystrcasecmp((*names)->names[i].c_str(), str)) {	/* old name */
 	    return i;
 	}
     if ((*names)->size == (*names)->max_size) {

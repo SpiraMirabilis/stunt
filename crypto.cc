@@ -169,13 +169,13 @@ parse_prefix(const char *prefix, size_t prefix_length,
 static char digits[] = "0123456789ABCDEF";
 
 #define DEF_HASH(algo, size)							\
-static const char *								\
+static Str									\
 algo##_hash_bytes(const char *input, int length, int binary)			\
 {										\
     algo##_ctx context;								\
     unsigned char result[size];							\
-    char *hex = (char *)mymalloc(size * (binary ? 3 : 2) + 1, M_STRING);	\
-    const char *answer = hex;							\
+    char *hex = str_alloc(size * (binary ? 3 : 2));				\
+    Str answer = str_seal(hex);							\
     algo##_init(&context);							\
     algo##_update(&context, length, (unsigned char *)input);			\
     algo##_digest(&context, size, result);					\
@@ -199,13 +199,13 @@ DEF_HASH(ripemd160, 20)
 #undef DEF_HASH
 
 #define DEF_HMAC(algo, size)										\
-static const char *											\
+static Str												\
 algo##_bytes(const char *message, int message_length, const char *key, int key_length, int binary)	\
 {													\
     algo##_ctx context;											\
     unsigned char result[size];										\
-    char *hex = (char *)mymalloc(size * (binary ? 3 : 2) + 1, M_STRING);				\
-    const char *answer = hex;										\
+    char *hex = str_alloc(size * (binary ? 3 : 2));							\
+    Str answer = str_seal(hex);										\
     algo##_set_key(&context, key_length, (unsigned char *)key);						\
     algo##_update(&context, message_length, (unsigned char *)message);					\
     algo##_digest(&context, size, result);								\
@@ -231,10 +231,10 @@ bf_salt(Var arglist, Byte next, void *vdata, Objid progr)
     Var r;
     package p;
 
-    const char *prefix = arglist.v.list[1].v.str;
-    size_t prefix_length = memo_strlen(prefix);
-    const char *input = arglist.v.list[2].v.str;
-    size_t input_length = memo_strlen(input);
+    const char *prefix = arglist.v.list[1].v.str.c_str();
+    size_t prefix_length = arglist.v.list[1].v.str.bytes();
+    const char *input = arglist.v.list[2].v.str.c_str();
+    size_t input_length = arglist.v.list[2].v.str.bytes();
 
     const char *rest;
     size_t rest_length;
@@ -311,7 +311,7 @@ bf_crypt(Var arglist, Byte next, void *vdata, Objid progr)
 
     char temp[3];
 
-    if (arglist.v.list[0].v.num == 1 || memo_strlen(arglist.v.list[2].v.str) < 2) {
+    if (arglist.v.list[0].v.num == 1 || arglist.v.list[2].v.str.bytes() < 2) {
 	/* provide a random 2-letter salt, works with old and new crypts */
 	temp[0] = saltstuff[RANDOM() % (int) strlen(saltstuff)];
 	temp[1] = saltstuff[RANDOM() % (int) strlen(saltstuff)];
@@ -319,8 +319,8 @@ bf_crypt(Var arglist, Byte next, void *vdata, Objid progr)
 	salt = temp;
 	salt_length = 2;
     } else {
-	salt = arglist.v.list[2].v.str;
-	salt_length = memo_strlen(arglist.v.list[2].v.str);
+	salt = arglist.v.list[2].v.str.c_str();
+	salt_length = arglist.v.list[2].v.str.bytes();
     }
 
     const char *rest;
@@ -349,7 +349,7 @@ bf_crypt(Var arglist, Byte next, void *vdata, Objid progr)
 	errno = 0;
 
 	char output[64];
-	char *ret = _crypt_blowfish_rn(arglist.v.list[1].v.str, salt, output, sizeof(output));
+	char *ret = _crypt_blowfish_rn(arglist.v.list[1].v.str.c_str(), salt, output, sizeof(output));
 
 	if (errno) {
 	    free_var(arglist);
@@ -362,7 +362,7 @@ bf_crypt(Var arglist, Byte next, void *vdata, Objid progr)
     else {
 #if HAVE_CRYPT
 	r.type = TYPE_STR;
-	r.v.str = str_dup(crypt(arglist.v.list[1].v.str, salt));
+	r.v.str = str_dup(crypt(arglist.v.list[1].v.str.c_str(), salt));
 #else
 	r.type = TYPE_STR;
 	r.v.str = str_ref(arglist.v.list[1].v.str);
@@ -391,14 +391,14 @@ bf_string_hash(Var arglist, Byte next, void *vdata, Objid progr)
 {
     Var r;
     int nargs = arglist.v.list[0].v.num;
-    const char *str = arglist.v.list[1].v.str;
-    const char *algo = (1 < nargs) ? arglist.v.list[2].v.str : "sha256";
+    const char *str = arglist.v.list[1].v.str.c_str();
+    const char *algo = (1 < nargs) ? arglist.v.list[2].v.str.c_str() : "sha256";
     int binary = (2 < nargs) ? is_true(arglist.v.list[3]) : 0;
 
 #define CASE(op, temp)							\
     op (!mystrcasecmp(#temp, algo)) {					\
         r.type = TYPE_STR;						\
-        r.v.str = temp##_hash_bytes(str, memo_strlen(str), binary);	\
+        r.v.str = temp##_hash_bytes(str, arglist.v.list[1].v.str.bytes(), binary);	\
     }
 
     CASE(if, md5)
@@ -429,8 +429,8 @@ bf_binary_hash(Var arglist, Byte next, void *vdata, Objid progr)
 	Var r;
 	int length;
 	int nargs = arglist.v.list[0].v.num;
-	const char *bytes = binary_to_raw_bytes(arglist.v.list[1].v.str, &length);
-	const char *algo = (1 < nargs) ? arglist.v.list[2].v.str : "sha256";
+	const char *bytes = binary_to_raw_bytes(arglist.v.list[1].v.str.c_str(), &length);
+	const char *algo = (1 < nargs) ? arglist.v.list[2].v.str.c_str() : "sha256";
 	int binary = (2 < nargs) ? is_true(arglist.v.list[3]) : 0;
 
 #define CASE(op, temp)							\
@@ -476,7 +476,7 @@ bf_value_hash(Var arglist, Byte next, void *vdata, Objid progr)
     try {
 	Var r;
 	int nargs = arglist.v.list[0].v.num;
-	const char *algo = (1 < nargs) ? arglist.v.list[2].v.str : "sha256";
+	const char *algo = (1 < nargs) ? arglist.v.list[2].v.str.c_str() : "sha256";
 	int binary = (2 < nargs) ? is_true(arglist.v.list[3]) : 0;
 
 	unparse_value(s, arglist.v.list[1]);
@@ -523,20 +523,20 @@ bf_string_hmac(Var arglist, Byte next, void *vdata, Objid progr)
 	Var r;
 
 	int nargs = arglist.v.list[0].v.num;
-	const char *algo = (2 < nargs) ? arglist.v.list[3].v.str : "sha256";
+	const char *algo = (2 < nargs) ? arglist.v.list[3].v.str.c_str() : "sha256";
 	int binary = (3 < nargs) ? is_true(arglist.v.list[4]) : 0;
 
-	const char *str = arglist.v.list[1].v.str;
-	int str_length = memo_strlen(str);
+	const char *str = arglist.v.list[1].v.str.c_str();
+	int str_length = arglist.v.list[1].v.str.bytes();
 
 	int key_length;
-	const char *key = binary_to_raw_bytes(arglist.v.list[2].v.str, &key_length);
+	const char *key = binary_to_raw_bytes(arglist.v.list[2].v.str.c_str(), &key_length);
 
 	if (!key) {
 	    p = make_error_pack(E_INVARG);
 	}
 	else {
-	    char *key_new = (char *)mymalloc(key_length, M_STRING);
+	    char *key_new = (char *)malloc(key_length ? key_length : 1);
 	    memcpy(key_new, key, key_length);
 	    key = key_new;
 
@@ -555,7 +555,7 @@ bf_string_hmac(Var arglist, Byte next, void *vdata, Objid progr)
 
 #undef CASE
 
-	    free_str(key);
+	    free((void *) key);
 	}
     }
     catch (stream_too_big& exception) {
@@ -579,29 +579,29 @@ bf_binary_hmac(Var arglist, Byte next, void *vdata, Objid progr)
 	Var r;
 
 	int nargs = arglist.v.list[0].v.num;
-	const char *algo = (2 < nargs) ? arglist.v.list[3].v.str : "sha256";
+	const char *algo = (2 < nargs) ? arglist.v.list[3].v.str.c_str() : "sha256";
 	int binary = (3 < nargs) ? is_true(arglist.v.list[4]) : 0;
 
 	int bytes_length;
-	const char *bytes = binary_to_raw_bytes(arglist.v.list[1].v.str, &bytes_length);
+	const char *bytes = binary_to_raw_bytes(arglist.v.list[1].v.str.c_str(), &bytes_length);
 
 	if (!bytes) {
 	    p = make_error_pack(E_INVARG);
 	}
 	else {
-	    char *bytes_new = (char *)mymalloc(bytes_length, M_STRING);
+	    char *bytes_new = (char *)malloc(bytes_length ? bytes_length : 1);
 	    memcpy(bytes_new, bytes, bytes_length);
 	    bytes = bytes_new;
 
 	    int key_length;
-	    const char *key = binary_to_raw_bytes(arglist.v.list[2].v.str, &key_length);
+	    const char *key = binary_to_raw_bytes(arglist.v.list[2].v.str.c_str(), &key_length);
 
 	    if (!key) {
-		free_str(bytes);
+		free((void *) bytes);
 		p = make_error_pack(E_INVARG);
 	    }
 	    else {
-		char *key_new = (char *)mymalloc(key_length, M_STRING);
+		char *key_new = (char *)malloc(key_length ? key_length : 1);
 		memcpy(key_new, key, key_length);
 		key = key_new;
 
@@ -620,8 +620,8 @@ bf_binary_hmac(Var arglist, Byte next, void *vdata, Objid progr)
 
 #undef CASE
 
-		free_str(bytes);
-		free_str(key);
+		free((void *) bytes);
+		free((void *) key);
 	    }
 	}
     }
@@ -646,22 +646,21 @@ bf_value_hmac(Var arglist, Byte next, void *vdata, Objid progr)
 	Var r;
 
 	int nargs = arglist.v.list[0].v.num;
-	const char *algo = (2 < nargs) ? arglist.v.list[3].v.str : "sha256";
+	const char *algo = (2 < nargs) ? arglist.v.list[3].v.str.c_str() : "sha256";
 	int binary = (3 < nargs) ? is_true(arglist.v.list[4]) : 0;
 
 	unparse_value(s, arglist.v.list[1]);
-	const char *lit = str_dup(stream_contents(s));
+	const char *lit = stream_contents(s);
 	int lit_length = stream_length(s);
 
 	int key_length;
-	const char *key = binary_to_raw_bytes(arglist.v.list[2].v.str, &key_length);
+	const char *key = binary_to_raw_bytes(arglist.v.list[2].v.str.c_str(), &key_length);
 
 	if (!key) {
-	    free_str(lit);
 	    p = make_error_pack(E_INVARG);
 	}
 	else {
-	    char *key_new = (char *)mymalloc(key_length, M_STRING);
+	    char *key_new = (char *)malloc(key_length ? key_length : 1);
 	    memcpy(key_new, key, key_length);
 	    key = key_new;
 
@@ -680,8 +679,7 @@ bf_value_hmac(Var arglist, Byte next, void *vdata, Objid progr)
 
 #undef CASE
 
-	    free_str(lit);
-	    free_str(key);
+	    free((void *) key);
 	}
     }
     catch (stream_too_big& exception) {

@@ -42,7 +42,7 @@ static package
 bf_prop_info(Var arglist, Byte next, void *vdata, Objid progr)
 {				/* (object, prop-name) */
     Var obj = arglist.v.list[1];
-    const char *pname = arglist.v.list[2].v.str;
+    const char *pname = arglist.v.list[2].v.str.c_str();
     std::optional<PropRef> h;
     Var r;
     unsigned flags;
@@ -83,7 +83,7 @@ bf_prop_info(Var arglist, Byte next, void *vdata, Objid progr)
 }
 
 static enum error
-validate_prop_info(Var v, Objid * owner, unsigned *flags, const char **name)
+validate_prop_info(Var v, Objid * owner, unsigned *flags, Str *name)
 {
     const char *s;
     int len = (v.type == TYPE_LIST ? v.v.list[0].v.num : 0);
@@ -98,7 +98,7 @@ validate_prop_info(Var v, Objid * owner, unsigned *flags, const char **name)
     if (!db->valid(*owner))
 	return E_INVARG;
 
-    for (*flags = 0, s = v.v.list[2].v.str; *s; s++) {
+    for (*flags = 0, s = v.v.list[2].v.str.c_str(); *s; s++) {
 	switch (*s) {
 	case 'r':
 	case 'R':
@@ -118,9 +118,9 @@ validate_prop_info(Var v, Objid * owner, unsigned *flags, const char **name)
     }
 
     if (len == 2)
-	*name = 0;
+	*name = Str::null();
     else
-	*name = v.v.list[3].v.str;
+	*name = v.v.list[3].v.str;	/* borrowed */
 
     return E_NONE;
 }
@@ -130,7 +130,7 @@ set_prop_info(Var obj, const char *pname, Var info, Objid progr)
 {
     Objid new_owner;
     unsigned new_flags;
-    const char *new_name;
+    Str new_name;
     enum error e;
     std::optional<PropRef> h;
 
@@ -152,11 +152,11 @@ set_prop_info(Var obj, const char *pname, Var info, Objid progr)
 	     || (!db->is_wizard(progr) && db->property_owner(*h) != new_owner))
 	return E_PERM;
 
-    if (new_name) {
+    if (!new_name.is_null()) {
 	if (!db->rename_propdef(obj, pname, new_name))
 	    return E_INVARG;
 
-	h = db->find_property(obj, new_name, 0);
+	h = db->find_property(obj, new_name.c_str(), 0);
     }
     db->set_property_owner(*h, new_owner);
     db->set_property_flags(*h, new_flags);
@@ -168,7 +168,7 @@ static package
 bf_set_prop_info(Var arglist, Byte next, void *vdata, Objid progr)
 {				/* (object, prop-name, {owner, perms [, new-name]}) */
     Var obj = arglist.v.list[1];
-    const char *pname = arglist.v.list[2].v.str;
+    const char *pname = arglist.v.list[2].v.str.c_str();
     Var info = arglist.v.list[3];
     enum error e = set_prop_info(obj, pname, info, progr);
 
@@ -184,17 +184,17 @@ static package
 bf_add_prop(Var arglist, Byte next, void *vdata, Objid progr)
 {				/* (object, prop-name, initial-value, initial-info) */
     Var obj = arglist.v.list[1];
-    const char *pname = arglist.v.list[2].v.str;
+    Str pname = arglist.v.list[2].v.str;
     Var value = arglist.v.list[3];
     Var info = arglist.v.list[4];
     Objid owner;
     unsigned flags;
-    const char *new_name;
+    Str new_name;
     enum error e;
 
     if ((e = validate_prop_info(info, &owner, &flags, &new_name)) != E_NONE)
 	; /* already failed */
-    else if (new_name || !obj.is_object())
+    else if (!new_name.is_null() || !obj.is_object())
 	e = E_TYPE;
     else if (!db->is_valid(obj))
 	e = E_INVARG;
@@ -216,7 +216,7 @@ static package
 bf_delete_prop(Var arglist, Byte next, void *vdata, Objid progr)
 {				/* (object, prop-name) */
     Var obj = arglist.v.list[1];
-    const char *pname = arglist.v.list[2].v.str;
+    const char *pname = arglist.v.list[2].v.str.c_str();
     enum error e = E_NONE;
 
     if (!obj.is_object())
@@ -240,7 +240,7 @@ static package
 bf_clear_prop(Var arglist, Byte next, void *vdata, Objid progr)
 {				/* (object, prop-name) */
     Var obj = arglist.v.list[1];
-    const char *pname = arglist.v.list[2].v.str;
+    const char *pname = arglist.v.list[2].v.str.c_str();
     std::optional<PropRef> h;
     Var value;
     enum error e;
@@ -276,7 +276,7 @@ static package
 bf_is_clear_prop(Var arglist, Byte next, void *vdata, Objid progr)
 {				/* (object, prop-name) */
     Var obj = arglist.v.list[1];
-    const char *pname = arglist.v.list[2].v.str;
+    const char *pname = arglist.v.list[2].v.str.c_str();
     std::optional<PropRef> h;
     Var r;
     enum error e;

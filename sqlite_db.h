@@ -194,7 +194,7 @@ private:
 struct Batch {
     struct ObjRow {
 	sqlite3_int64 id;
-	const char *name;
+	Str name;
 	int flags;
 	Objid owner, location;
 	Var contents, parents, children;
@@ -202,7 +202,7 @@ struct Batch {
     struct VerbRow {
 	sqlite3_int64 object;
 	int idx;
-	const char *names;
+	Str names;
 	Objid owner;
 	int flags, dobj, prep, iobj;
 	bool has_code;
@@ -211,11 +211,11 @@ struct Batch {
     struct PropdefRow {
 	sqlite3_int64 object;
 	int idx;
-	const char *name;
+	Str name;
     };
     struct PropvalRow {
 	sqlite3_int64 object, definer;
-	const char *name;
+	Str name;
 	Objid owner;
 	int perms;
 	Var value;
