@@ -20,6 +20,7 @@
 #include "log.h"
 #include "map.h"
 #include "numbers.h"
+#include "server.h"
 #include "sqlite_db.h"
 #include "storage.h"
 #include "str_intern.h"
@@ -624,6 +625,23 @@ SqliteDatabase::read_object(Object *o, sqlite3_int64 rowid,
 	}
     }
 
+    /* Property values are loaded on demand, except those of anonymous
+     * objects.
+     */
+    if (lazy && rowid >= 0) {
+	o->unloaded = true;
+	return true;
+    }
+    return read_propvals(o, rowid, pending);
+}
+
+/* Appends the stored property values of object O, stored as ROWID, to
+ * PENDING, to be placed by json_place_propvals().
+ */
+bool
+SqliteDatabase::read_propvals(Object *o, sqlite3_int64 rowid,
+			      std::vector<PendingPropval>& pending)
+{
     {
 	Stmt s(conn, "SELECT definer, name, owner, perms, type, value"
 		     " FROM propvals WHERE object = ?");
@@ -637,7 +655,7 @@ SqliteDatabase::read_object(Object *o, sqlite3_int64 rowid,
 
 	    if (definer >= 0)
 		p.definer = (Objid) definer;
-	    else {
+	    else {		/* only while loading */
 		auto it = anon_slot.find(-definer);
 		p.definer = it == anon_slot.end() ? NOTHING : it->second;
 	    }
@@ -703,6 +721,162 @@ SqliteDatabase::load_program(Object *o, int index, sqlite3_int64 rowid)
     return true;
 }
 
+/* Adds a reference to each anonymous object V refers to to OUT, once.
+ * *UNSTORABLE is set if V refers to one without a number, which is stored
+ * as an invalid object without identity.
+ */
+void
+SqliteDatabase::collect_anons(Var v, std::vector<Var>& out, bool *unstorable)
+{
+    switch ((int) v.type) {
+    case TYPE_ANON:
+	if (!v.v.anon)
+	    break;
+	if (!loading && !anon_numbers.count(v.v.anon)) {
+	    *unstorable = true;
+	    break;
+	}
+	for (Var& have : out)
+	    if (have.v.anon == v.v.anon)
+		return;
+	out.push_back(var_ref(v));
+	break;
+    case TYPE_LIST:
+	for (int i = 1; i <= v.v.list[0].v.num; i++)
+	    if (v.v.list[i].is_collection())
+		collect_anons(v.v.list[i], out, unstorable);
+	break;
+    case TYPE_MAP:
+	{
+	    struct ctx { SqliteDatabase *db; std::vector<Var> *out; bool *bad; }
+		d = { this, &out, unstorable };
+
+	    mapforeach(v, [](Var key, Var value, void *data, int) -> int {
+		    ctx *d = (ctx *) data;
+
+		    if (key.is_collection())
+			d->db->collect_anons(key, *d->out, d->bad);
+		    if (value.is_collection())
+			d->db->collect_anons(value, *d->out, d->bad);
+		    return 0;
+		}, &d);
+	}
+	break;
+    }
+}
+
+void
+SqliteDatabase::release_pins(Object *o)
+{
+    auto it = anon_pins.find(o);
+
+    if (it == anon_pins.end())
+	return;
+
+    std::vector<Var> pins;
+
+    pins.swap(it->second);
+    anon_pins.erase(it);
+    for (Var& v : pins)
+	free_var(v);
+}
+
+/* While loading: pins the anonymous objects that the stored values of
+ * permanent objects, all still unloaded, refer to.
+ */
+bool
+SqliteDatabase::read_anon_pins(void)
+{
+    Stmt s(conn, "SELECT object, type, value FROM propvals"
+		 " WHERE has_anon AND object >= 0");
+    int rc;
+
+    while ((rc = s.step()) == SQLITE_ROW) {
+	Objid oid = (Objid) s.col_int(0);
+	Var v = column_value(s, 1);
+	bool unused = false;
+
+	if (v.type == TYPE_NONE || oid >= num_objects || !objects[oid]) {
+	    errlog("SQLITE: Bad stored value of object #%d\n", oid);
+	    free_var(v);
+	    return false;
+	}
+	collect_anons(v, anon_pins[objects[oid]], &unused);
+	free_var(v);
+    }
+    if (rc != SQLITE_DONE) {
+	errlog("SQLITE: Error reading property values: %s\n",
+	       sqlite3_errmsg(conn.h));
+	return false;
+    }
+    return true;
+}
+
+void
+SqliteDatabase::fault_propvals(Object *o)
+{
+    static bool failing = false;
+    std::vector<PendingPropval> pending;
+    bool was_io = sqlite_io;
+    bool ok;
+
+    sqlite_io = true;
+    ok = read_propvals(o, rowid_of(o), pending)
+	 && json_place_propvals(o, pending, 0, pending.size());
+    sqlite_io = was_io;
+    for (size_t i = 0; i < pending.size(); i++)
+	free_var(pending[i].value);	/* only those not placed */
+
+    o->unloaded = false;
+    if (!ok) {
+	o->nval = 0;
+	o->propval = 0;
+	if (!failing) {
+	    failing = true;
+	    panic("SQLITE: Cannot load the property values of an object");
+	}
+	return;
+    }
+
+    /* The values now hold the references. */
+    release_pins(o);
+}
+
+/* Unloads the property values of permanent object O, which must be
+ * unchanged since they were loaded or last committed.  Returns false if
+ * they are (or must stay) loaded.
+ */
+bool
+SqliteDatabase::unload_propvals(Object *o)
+{
+    std::vector<Var> pins;
+    bool unstorable = false;
+
+    if (o->unloaded || o->id == NOTHING)
+	return false;
+
+    for (unsigned i = 0; i < o->nval; i++)
+	if (o->propval[i].var.is_collection())
+	    collect_anons(o->propval[i].var, pins, &unstorable);
+    if (unstorable) {
+	/* Reloading would replace the object referred to by another. */
+	for (Var& v : pins)
+	    free_var(v);
+	return false;
+    }
+
+    if (!pins.empty())
+	anon_pins[o].swap(pins);
+    for (unsigned i = 0; i < o->nval; i++)
+	free_var(o->propval[i].var);
+    if (o->propval)
+	myfree(o->propval, M_PVAL);
+    o->propval = 0;
+    o->nval = 0;
+    o->unloaded = true;
+    return true;
+}
+
 void
 SqliteDatabase::fault_program(Object *o, int index)
 {
@@ -761,7 +935,7 @@ SqliteDatabase::load_db(void)
 	    anon_slot[anon_rows[i]] = last + 1 + (Objid) i;
     }
 
-    sqlite_io = true;
+    sqlite_io = loading = true;
 
     {
 	Stmt s(conn, "SELECT pending_finalization, task_queue, connections"
@@ -827,6 +1001,9 @@ SqliteDatabase::load_db(void)
 	    priv_new_recycled_object();
     }
 
+    if (ok && lazy)
+	ok = read_anon_pins();
+
     /* Anonymous objects, until no more turn out to be referenced. */
     std::vector<bool> anon_loaded(anon_rows.size(), false);
     size_t nanon = 0;
@@ -854,7 +1031,7 @@ SqliteDatabase::load_db(void)
 	oklog("LOADING: Ignoring %u unreferenced anonymous objects\n",
 	      (unsigned) (anon_rows.size() - nanon));
 
-    sqlite_io = false;
+    sqlite_io = loading = false;
 
     if (ok && !ng_validate_hierarchies()) {
 	errlog("SQLITE: Errors in object hierarchies.\n");
@@ -862,17 +1039,21 @@ SqliteDatabase::load_db(void)
     }
 
     for (size_t i = 0; i < loaded.size() && ok; i++)
-	ok = json_place_propvals(loaded[i].first, pending,
-				 loaded[i].second.first,
-				 loaded[i].second.second);
+	if (!loaded[i].first->unloaded)
+	    ok = json_place_propvals(loaded[i].first, pending,
+				     loaded[i].second.first,
+				     loaded[i].second.second);
     for (size_t i = 0; i < pending.size(); i++)
 	free_var(pending[i].value);	/* only those not placed */
 
     if (ok) {
 	for (size_t i = 0; i < anon_rows.size(); i++)
-	    if (anon_loaded[i])
-		anon_numbers[objects[last + 1 + (Objid) i]] = anon_rows[i];
-	    else
+	    if (anon_loaded[i]) {
+		Object *o = objects[last + 1 + (Objid) i];
+
+		anon_numbers[o] = anon_rows[i];
+		anon_by_number[anon_rows[i]] = o;
+	    } else
 		deleted_rows.insert(-anon_rows[i]);	/* garbage */
 	priv_after_load();
     }

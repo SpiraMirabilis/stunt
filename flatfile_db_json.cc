@@ -550,6 +550,7 @@ FlatFileDatabase::json_write_object(FILE *f, Objid oid, int anonymous)
     g.end_array();
 
     std::vector<std::pair<Object *, int> > layout;
+    need_propvals(o);
     priv_property_layout(o, layout);
     if (layout.size() != o->nval) {
 	errlog("JSON_WRITE_OBJECT: #%d has %u property values but %u "

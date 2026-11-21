@@ -164,6 +164,7 @@ FlatFileDatabase::priv_new_object(void)
     ensure_new_object();
     o = objects[num_objects] = (Object *)mymalloc(sizeof(Object), M_OBJECT);
     o->id = num_objects;
+    o->unloaded = false;
     num_objects++;
 
     return o;
@@ -177,9 +178,32 @@ FlatFileDatabase::priv_new_anonymous_object(void)
     ensure_new_object();
     o = objects[num_objects] = (AnonObject *)mymalloc(sizeof(AnonObject), M_ANON);
     o->id = NOTHING;
+    o->unloaded = false;
     num_objects++;
 
     return o;
+}
+
+void
+FlatFileDatabase::need_subtree(Var obj)
+{
+    need_propvals(priv_dereference(obj));
+    if (TYPE_OBJ == obj.type) {
+	Var kid, kids = descendants(obj, false);
+	int i, c;
+
+	FOR_EACH(kid, kids, i, c)
+	    need_propvals(priv_find_object(kid.v.obj));
+	free_var(kids);
+    }
+}
+
+void
+FlatFileDatabase::need_everything(void)
+{
+    for (int i = 0; i < num_objects; i++)
+	if (objects[i])
+	    need_propvals(objects[i]);
 }
 
 void
@@ -264,7 +288,8 @@ FlatFileDatabase::destroy_object(Objid oid)
 	 * defined on it directly, so these two arrays must be the same length.
 	 */
 	free_str(o->propdefs.l[i].name);
-	free_var(o->propval[i].var);
+	if (!o->unloaded)
+	    free_var(o->propval[i].var);
     }
     if (o->propdefs.l)
 	myfree(o->propdefs.l, M_PROPDEF);
@@ -358,6 +383,7 @@ FlatFileDatabase::make_anonymous(Objid oid, Objid last)
     int i, c;
 
     need_all_programs(o);	/* it is about to be stored elsewhere */
+    need_propvals(o);
     note_destroyed(o);
 
     /* remove me from my old parents' children */
@@ -478,7 +504,11 @@ FlatFileDatabase::renumber_object(Objid old)
 
     for (_new = 0; _new < old; _new++) {
 	if (objects[_new] == NULL) {
-	    need_all_programs(objects[old]);	/* stored under the old number */
+	    /* Everything stored refers to the object by its old number,
+	     * and the owners of all property values are fixed up below.
+	     */
+	    need_all_programs(objects[old]);
+	    need_everything();
 
 	    /* Change the identity of the object. */
 	    o = objects[_new] = objects[old];
@@ -601,6 +631,7 @@ FlatFileDatabase::object_bytes(Var obj)
     for (i = 0; i < o->propdefs.cur_length; i++)
 	count += memo_strlen(o->propdefs.l[i].name) + 1;
 
+    need_propvals(o);
     len = o->nval;
     count += (sizeof(Pval) - sizeof(Var)) * len;
     for (i = 0; i < len; i++)
@@ -893,6 +924,8 @@ FlatFileDatabase::change_parents(Var obj, Var new_parents, Var anon_kids)
 	return 0;
 
     Object *o = priv_dereference(obj);
+
+    need_subtree(obj);		/* their property layouts change */
 
     if (o->nverbdefs == 0
         && listlength(o->children) == 0

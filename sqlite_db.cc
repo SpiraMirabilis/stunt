@@ -68,6 +68,7 @@ SqliteDatabase::note_changed_verb(Object *o, int index)
 void
 SqliteDatabase::note_destroyed(Object *o)
 {
+    release_pins(o);
     if (!tracking)
 	return;
 
@@ -227,6 +228,7 @@ SqliteDatabase::snapshot_object(Batch& b, Object *o, sqlite3_int64 rowid,
     if ((parts & CH_PROPVALS) || (slots && !slots->empty())) {
 	std::vector<std::pair<Object *, int> > layout;
 
+	need_propvals(o);
 	priv_property_layout(o, layout);
 	if (layout.size() != o->nval) {
 	    errlog("SQLITE: Object %lld has %u property values but %u "
@@ -305,8 +307,14 @@ SqliteDatabase::build_batch(bool full, bool audit)
 	b->write_runtime = true;
 	Objid last = last_used_objid();
 	for (Objid oid = 0; oid <= last; oid++)
-	    if (valid(oid))
+	    if (valid(oid)) {
+		bool unloaded = objects[oid]->unloaded;
+
 		snapshot_object(*b, objects[oid], oid, CH_ALL, nullptr, nullptr);
+		/* An audit leaves what is loaded as it was. */
+		if (audit && unloaded)
+		    unload_propvals(objects[oid]);
+	    }
     } else {
 	/* Anonymous objects that have become invalid (by being recycled,
 	 * or by changes to their ancestors) are no longer stored.  They keep
@@ -857,6 +865,7 @@ SqliteDatabase::anon_ref_id(Var v)
 	}
 	n = next_anon++;
 	anon_numbers[o] = n;
+	anon_by_number[n] = o;
     }
     if (anon_queued.insert(o).second)
 	anon_queue.push_back(o);
@@ -872,11 +881,27 @@ SqliteDatabase::anon_from_ref_id(Objid id)
     if (id == NOTHING)
 	return FlatFileDatabase::anon_from_ref_id(NOTHING);
 
-    auto it = anon_slot.find(id);
+    if (loading) {
+	auto it = anon_slot.find(id);
 
-    /* No row means it was invalid when last written. */
-    return FlatFileDatabase::anon_from_ref_id(it == anon_slot.end()
-					      ? NOTHING : it->second);
+	/* No row means it was invalid when last written. */
+	return FlatFileDatabase::anon_from_ref_id(it == anon_slot.end()
+						  ? NOTHING : it->second);
+    }
+
+    /* Values loaded later refer to objects that their object's pins have
+     * kept alive, or to ones that were gone when the database was loaded.
+     */
+    auto it = anon_by_number.find(id);
+
+    if (it == anon_by_number.end())
+	return FlatFileDatabase::anon_from_ref_id(NOTHING);
+
+    Var r;
+
+    r.type = TYPE_ANON;
+    r.v.anon = static_cast<AnonObject *>(it->second);
+    return var_ref(r);
 }
 
 Var
@@ -904,6 +929,7 @@ SqliteDatabase::free_anonymous_object(AnonObject *obj)
     if (it != anon_numbers.end()) {
 	if (tracking && !anon_retired.count(obj))
 	    deleted_rows.insert(-it->second);
+	anon_by_number.erase(it->second);
 	anon_numbers.erase(it);
     }
     anon_retired.erase(obj);

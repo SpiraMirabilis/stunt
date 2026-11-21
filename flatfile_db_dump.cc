@@ -373,6 +373,7 @@ FlatFileDatabase::ng_write_object(DbWriter& w, Objid oid)
     for (i = 0; i < o->propdefs.cur_length; i++)
 	write_propdef(w, &o->propdefs.l[i]);
 
+    need_propvals(o);
     nprops = o->nval;
     w.write_num(nprops);
     for (i = 0; i < nprops; i++)

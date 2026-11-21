@@ -55,6 +55,17 @@
  * committed row is current.  Anonymous objects are always loaded in full,
  * as is everything when the database is being written as text or JSONL.
  *
+ * Property values are loaded lazily too, an object at a time: start-up
+ * reads only the objects, their propdefs and their verbs.  An object whose
+ * values are unloaded is unchanged, and so is its property layout (see
+ * need_propvals() in flatfile_db.h), so again the committed rows are
+ * current.  Values on disk may hold the only references to an anonymous
+ * object, which the reference count in memory then doesn't include; so
+ * each object with unloaded values holds a reference (in `anon_pins') to
+ * every anonymous object its stored values refer to.  `has_anon' is what
+ * finds those values at start-up without decoding all the others.
+ * unload_propvals() is the inverse of loading.
+ *
  * The writer thread only reads batches and talks to SQLite.  Everything
  * else (reference counts, anonymous objects, logging, mymalloc()) stays on
  * the main thread, which also releases a batch once it is done.
@@ -253,6 +264,7 @@ protected:
     void note_destroyed(Object *o) override;
     void note_all_changed(void) override;
 
+    void fault_propvals(Object *o) override;
     void fault_program(Object *o, int index) override;
     std::string stored_source(Object *o, int index) override;
 
@@ -291,6 +303,12 @@ private:
     static const char *const codec_name;
     bool read_object(Object *o, sqlite3_int64 rowid,
 		     std::vector<PendingPropval>& pending);
+    bool read_propvals(Object *o, sqlite3_int64 rowid,
+		       std::vector<PendingPropval>& pending);
+    bool read_anon_pins(void);
+    void collect_anons(Var v, std::vector<Var>& out, bool *unstorable);
+    void release_pins(Object *o);
+    bool unload_propvals(Object *o);
     bool read_code(sqlite3_int64 rowid, int index, std::string *source);
     bool load_program(Object *o, int index, sqlite3_int64 rowid);
     bool load_db(void);
@@ -332,6 +350,15 @@ private:
 
     /* While loading: anonymous object number -> load slot. */
     std::unordered_map<sqlite3_int64, Objid> anon_slot;
+    bool loading = false;
+
+    /* The inverse of anon_numbers, for values loaded later. */
+    std::unordered_map<sqlite3_int64, Object *> anon_by_number;
+
+    /* For each object whose property values are unloaded, a reference to
+     * every anonymous object that the stored values refer to.
+     */
+    std::unordered_map<Object *, std::vector<Var> > anon_pins;
 
     /* Changes not yet in a batch. */
     struct Dirty {

@@ -116,6 +116,7 @@ FlatFileDatabase::insert_prop2(Var obj, int pos, Pval pval)
     Pval *new_propval;
     int i, nprops;
 
+    need_propvals(o);
     nprops = ++o->nval;
     new_propval = (Pval *)mymalloc(nprops * sizeof(Pval), M_PVAL);
 
@@ -183,6 +184,8 @@ FlatFileDatabase::add_propdef(Var obj, const char *pname, Var value, Objid owner
 	|| property_defined_at_or_below(pname, str_hash(pname), o))
 	return 0;
 
+    need_subtree(obj);		/* their property layouts change */
+
     if (o->propdefs.cur_length == o->propdefs.max_length) {
 	Propdef *old_props = o->propdefs.l;
 	int new_size = (o->propdefs.max_length == 0
@@ -231,6 +234,7 @@ FlatFileDatabase::rename_propdef(Var obj, const char *old, const char *_new)
 		    || property_defined_at_or_below(_new, str_hash(_new), o))
 		    return 0;
 	    }
+	    need_subtree(obj);	/* stored values are found by name */
 	    free_str(props->l[i].name);
 	    props->l[i].name = str_ref(_new);
 	    props->l[i].hash = str_hash(_new);
@@ -250,6 +254,7 @@ FlatFileDatabase::remove_prop2(Var obj, int pos)
     Pval *new_propval;
     int i, nprops;
 
+    need_propvals(o);
     nprops = --o->nval;
 
     priv_assign_nonce(o);
@@ -314,6 +319,8 @@ FlatFileDatabase::delete_propdef(Var obj, const char *pname)
 
 	p = props->l[i];
 	if (p.hash == hash && !mystrcasecmp(p.name, pname)) {
+	    need_subtree(obj);	/* their property layouts change */
+
 	    if (p.name)
 		free_str(p.name);
 
@@ -372,6 +379,7 @@ FlatFileDatabase::for_each_propval(Var obj, const std::function<void(Var)>& f)
     Object *o = priv_dereference(obj);
     unsigned int i;
 
+    need_propvals(o);
     for (i = 0; i < o->nval; i++)
 	f(o->propval[i].var);
 }
@@ -429,6 +437,8 @@ FlatFileDatabase::pval_of(const PropRef& r, const char *who)
 {
     Object *o = (r.built_in || r.slot < 0) ? 0 : priv_dereference(r.target);
 
+    if (o)
+	need_propvals(o);
     if (!o || (unsigned) r.slot >= o->nval) {
 	Stream *s = new_stream(100);
 
@@ -530,6 +540,7 @@ FlatFileDatabase::find_property(Var obj, const char *name, Var *value)
     h.slot = slot;
 
     if (value) {
+	need_propvals(o);
 	Pval *prop = o->propval + slot;
 
 	while (prop->var.type == TYPE_CLEAR) {
@@ -546,11 +557,13 @@ FlatFileDatabase::find_property(Var obj, const char *name, Var *value)
 		    if ((offset = properties_offset(Var::new_obj(definer->id), parent)) > -1)
 			break;
 		o = priv_find_object(parent.v.obj);
+		need_propvals(o);
 		prop = o->propval + offset + i;
 	    }
 	    else if (TYPE_OBJ == o->parents.type && NOTHING != o->parents.v.obj) {
 		int offset = properties_offset(Var::new_obj(definer->id), o->parents);
 		o = priv_find_object(o->parents.v.obj);
+		need_propvals(o);
 		prop = o->propval + offset + i;
 	    }
 	}
@@ -888,6 +901,7 @@ FlatFileDatabase::priv_fix_properties_after_chparent(Var obj, Var old_ancestors,
     Object *me = priv_dereference(obj);
     Pval *new_propval = NULL;
 
+    need_propvals(me);
     assert(old_count == me->nval);
 
     if (new_count != 0) {
@@ -914,6 +928,7 @@ FlatFileDatabase::priv_fix_properties_after_chparent(Var obj, Var old_ancestors,
 			    break;
 		free_var(parents);
 		for (x = 0; n1 < n2; x++, n1++) {
+		    need_propvals(priv_find_object(parent.v.obj));
 		    Pval pv = priv_find_object(parent.v.obj)->propval[offset + x];
 		    new_propval[n1].var = clear;
 		    new_propval[n1].owner = pv.perms & PF_CHOWN ? me->owner : pv.owner;
