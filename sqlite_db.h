@@ -66,6 +66,14 @@
  * finds those values at start-up without decoding all the others.
  * unload_propvals() is the inverse of loading.
  *
+ * Large values (strings, lists and maps stored in more than `large_value'
+ * bytes, MOO_SQLITE_LARGE_VALUE) are left out when an object's values are
+ * loaded, unless they refer to anonymous objects: so the pins above are
+ * unaffected.  Their slots hold a value of type TYPE_UNLOADED until the
+ * value itself is read (fault_value()), and loaded large values (PV_LARGE,
+ * judged by their size in memory) are unloaded one by one, with a second
+ * chance bit of their own (evict_large()).
+ *
  * With a cache limit ($server_options.sqlite_cache_mb, or by default
  * MOO_SQLITE_CACHE_MB; megabytes), flush() unloads values and programs
  * again while the loaded ones take more than that, choosing by a clock
@@ -277,7 +285,10 @@ protected:
     void note_all_changed(void) override;
 
     void fault_propvals(Object *o) override;
-    void unfault_propvals(Object *o) override { unload_propvals(o); }
+    void fault_slots(Object *o) override;
+    void fault_value(Object *o, int slot) override;
+    void unfault_propvals(Object *o) override
+	{ if (evictable(o)) unload_propvals(o); }
     void fault_program(Object *o, int index) override;
     std::string stored_source(Object *o, int index) override;
 
@@ -317,11 +328,15 @@ private:
     bool read_object(Object *o, sqlite3_int64 rowid,
 		     std::vector<PendingPropval>& pending);
     bool read_propvals(Object *o, sqlite3_int64 rowid,
-		       std::vector<PendingPropval>& pending);
+		       std::vector<PendingPropval>& pending,
+		       bool skip_large = false);
     bool read_anon_pins(void);
     void collect_anons(Var v, std::vector<Var>& out, bool *unstorable);
     void release_pins(Object *o);
     bool unload_propvals(Object *o);
+    void load_values(Object *o, bool skip_large);
+    bool evict_value(Object *o, unsigned slot);
+    void evict_large(Object *o, bool all);
     void charge_values(Object *o);
     void charge_programs(Object *o);
     void charge_everything(void);
@@ -403,6 +418,9 @@ private:
     enum { EVICT_BUDGET, EVICT_ALL, EVICT_RANDOM } evict_mode = EVICT_BUDGET;
     unsigned evict_random = 1;		/* for EVICT_RANDOM */
     int clock_hand = 0;
+    long large_value = 16384;		/* values above this many bytes are
+					 * loaded and unloaded on their own;
+					 * MOO_SQLITE_LARGE_VALUE */
     unsigned long cache_loads = 0, cache_evictions = 0;
 
     double commit_interval = 1.0;	/* seconds */

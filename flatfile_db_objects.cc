@@ -164,7 +164,8 @@ FlatFileDatabase::priv_new_object(void)
     ensure_new_object();
     o = objects[num_objects] = (Object *)mymalloc(sizeof(Object), M_OBJECT);
     o->id = num_objects;
-    o->unloaded = o->referenced = false;
+    o->unloaded = o->referenced = o->has_large = false;
+    o->unloaded_values = 0;
     o->value_bytes = o->program_bytes = 0;
     num_objects++;
 
@@ -179,7 +180,8 @@ FlatFileDatabase::priv_new_anonymous_object(void)
     ensure_new_object();
     o = objects[num_objects] = (AnonObject *)mymalloc(sizeof(AnonObject), M_ANON);
     o->id = NOTHING;
-    o->unloaded = o->referenced = false;
+    o->unloaded = o->referenced = o->has_large = false;
+    o->unloaded_values = 0;
     o->value_bytes = o->program_bytes = 0;
     num_objects++;
 

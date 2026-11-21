@@ -230,7 +230,10 @@ SqliteDatabase::snapshot_object(Batch& b, Object *o, sqlite3_int64 rowid,
     if ((parts & CH_PROPVALS) || (slots && !slots->empty())) {
 	std::vector<std::pair<Object *, int> > layout;
 
-	need_propvals(o);
+	if (parts & CH_PROPVALS)
+	    need_propvals(o);
+	else
+	    need_slots(o);
 	priv_property_layout(o, layout);
 	if (layout.size() != o->nval) {
 	    errlog("SQLITE: Object %lld has %u property values but %u "
@@ -243,6 +246,7 @@ SqliteDatabase::snapshot_object(Batch& b, Object *o, sqlite3_int64 rowid,
 	    Pval *p = &o->propval[i];
 	    Batch::PropvalRow r;
 
+	    need_value(o, i);
 	    r.object = rowid;
 	    r.definer = definer == o ? rowid : rowid_of(definer);
 	    r.name = str_ref(definer->propdefs.l[layout[i].second].name);
@@ -310,11 +314,11 @@ SqliteDatabase::build_batch(bool full, bool audit)
 	Objid last = last_used_objid();
 	for (Objid oid = 0; oid <= last; oid++)
 	    if (valid(oid)) {
-		bool unloaded = objects[oid]->unloaded;
+		bool unloaded = !values_loaded(objects[oid]);
 
 		snapshot_object(*b, objects[oid], oid, CH_ALL, nullptr, nullptr);
 		/* An audit leaves what is loaded as it was. */
-		if (audit && unloaded)
+		if (audit && unloaded && evictable(objects[oid]))
 		    unload_propvals(objects[oid]);
 	    }
     } else {
@@ -462,7 +466,7 @@ SqliteDatabase::finish_batch(Batch *b)
 
     if (ok) {
 	/* What changed may have changed in size. */
-	if (cache_limit)
+	if (cache_limit || evict_mode != EVICT_BUDGET)
 	    for (auto& w : b->work_parts) {
 		charge_values(w.first);
 		charge_programs(w.first);
@@ -1007,6 +1011,9 @@ SqliteDatabase::initialize(int *pargc, char ***pargv)
     const char *cache = getenv("MOO_SQLITE_CACHE_MB");
     if (cache && atoi(cache) > 0)
 	default_cache_mb = atoi(cache);
+    const char *large = getenv("MOO_SQLITE_LARGE_VALUE");
+    if (large && atol(large) >= 0)
+	large_value = atol(large);
     const char *evict = getenv("MOO_SQLITE_EVICT");
     if (evict && !strcmp(evict, "all"))
 	evict_mode = EVICT_ALL;

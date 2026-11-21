@@ -86,7 +86,12 @@ What is always in memory: every object's name, flags, owner, location,
 contents, parents and children; the names of the properties it defines;
 its verbs' names, owners, flags and argument specifiers; and every
 anonymous object in full.  What is read on first use: each object's
-property values (all of them together) and each verb's program.
+property values (all of them together, except large ones) and each verb's
+program.  A large value, that is a string, list or map stored in more
+than 16 KB, is read on its own when that property is first read; reading
+another property of the object, or the owner or permissions of this one,
+or assigning to it, doesn't read it.  (A value that refers to an anonymous
+object is never treated as large.)
 
 By default nothing is dropped again.  To set a limit, give
 $server_options.sqlite_cache_mb an integer number of megabytes (and call
@@ -94,7 +99,7 @@ load_server_options()); 0 or no such property means no limit.  The
 environment variable MOO_SQLITE_CACHE_MB sets the limit used when the
 property doesn't exist.  While loaded property values and programs take
 more than the limit, the server drops those of objects not used recently,
-between tasks.  It only drops what is unchanged since it was read or
+and single large values not read recently, between tasks.  It only drops what is unchanged since it was read or
 committed, so nothing is lost; the cost is reading it again on next use.
 
 Things to know:
@@ -107,8 +112,8 @@ Things to know:
     to the system.
   * Values are dropped only between tasks: one task that reads a great
     many objects holds them all until it suspends or ends.
-  * A single object's property values are loaded together.  An object
-    holding a value larger than the limit exceeds it while in use.
+  * A single value is loaded as a whole.  A value larger than the limit
+    exceeds it while in use, and a changed value is written as a whole.
   * Operations that must see every stored value load everything they
     need first: adding, deleting or renaming a property loads the values
     of all descendants, as does chparent(); renumber() loads the whole
@@ -181,4 +186,6 @@ what is not in memory and unloads it again.)
 
 MOO_SQLITE_EVICT=all makes the server drop everything it can from memory
 between tasks, whatever the limit, so that everything is constantly read
-back; MOO_SQLITE_EVICT=random (or random:SEED) drops a random half.
+back; MOO_SQLITE_EVICT=random (or random:SEED) drops a random half, and
+of some objects only the large values.  MOO_SQLITE_LARGE_VALUE=BYTES
+changes what counts as a large value (0: every string, list and map).

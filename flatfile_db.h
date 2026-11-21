@@ -73,7 +73,16 @@ typedef struct Pval {
     Var var;
     Objid owner;
     short perms;
+    unsigned char cache;	/* PV_*, for the backend */
 } Pval;
+
+enum {
+    PV_LARGE = 1,		/* a value that is unloaded on its own */
+    PV_REFERENCED = 2		/* read since the backend last looked */
+};
+
+/* In a property value slot: the value is not in memory; see need_value(). */
+#define TYPE_UNLOADED ((var_type) 0x40)
 
 typedef struct Object {
     Objid id;
@@ -93,6 +102,9 @@ typedef struct Object {
     bool unloaded;		/* the property values are not in memory
 				 * (and `nval' is 0); see need_propvals() */
     bool referenced;		/* used since the backend last looked */
+    bool has_large;		/* some loaded value may be PV_LARGE */
+    unsigned int unloaded_values;
+				/* slots of type TYPE_UNLOADED */
     size_t value_bytes;		/* what the backend reckons the loaded */
     size_t program_bytes;	/* values and programs take */
 
@@ -286,18 +298,44 @@ protected:
      * object, the name of one of its properties or the number of one of
      * its ancestors must load its values first: see need_subtree() and
      * need_everything().
+     *
+     * Finally a single large value of a loaded object may be left
+     * unloaded: its slot then holds a value of type TYPE_UNLOADED, while
+     * its owner and permissions are there.  need_propvals() loads those
+     * too.  Those who use single values call need_slots() instead and
+     * then need_value() for each value they look at.
      */
     virtual void fault_propvals(Object *o) {}
+				/* Loads all property values of O, some of
+				 * which are unloaded. */
+    virtual void fault_slots(Object *o) {}
 				/* Loads the property values of O, which are
-				 * unloaded. */
+				 * unloaded, except perhaps large ones. */
+    virtual void fault_value(Object *o, int slot) {}
+				/* Loads that value, which is unloaded. */
+    static bool values_loaded(const Object *o) {
+	return !o->unloaded && !o->unloaded_values;
+    }
     void need_propvals(Object *o) {
 	o->referenced = true;
-	if (o->unloaded)
+	if (!values_loaded(o))
 	    fault_propvals(o);
     }
+    void need_slots(Object *o) {
+	o->referenced = true;
+	if (o->unloaded)
+	    fault_slots(o);
+    }
+    void need_value(Object *o, int slot) {
+	Pval *p = &o->propval[slot];
+
+	p->cache |= PV_REFERENCED;
+	if (p->var.type == TYPE_UNLOADED)
+	    fault_value(o, slot);
+    }
     virtual void unfault_propvals(Object *o) {}
-				/* Undoes fault_propvals(), for those who load
-				 * everything in turn. */
+				/* Unloads the values of O again if possible,
+				 * for those who load everything in turn. */
     void need_subtree(Var obj);	/* OBJ and its descendants */
     void need_everything(void);
 

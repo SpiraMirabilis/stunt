@@ -550,7 +550,7 @@ FlatFileDatabase::json_write_object(FILE *f, Objid oid, int anonymous)
     g.end_array();
 
     std::vector<std::pair<Object *, int> > layout;
-    bool unloaded = o->unloaded;
+    bool unloaded = !values_loaded(o);
 
     need_propvals(o);
     priv_property_layout(o, layout);
@@ -1307,6 +1307,7 @@ FlatFileDatabase::json_place_propvals(Object *o,
 	slot->var = p.value;
 	slot->owner = p.owner;
 	slot->perms = p.perms;
+	slot->cache = 0;
 	p.value.type = TYPE_NONE;	/* now owned by the slot */
 	filled[it->second] = true;
     }

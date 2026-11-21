@@ -636,20 +636,36 @@ SqliteDatabase::read_object(Object *o, sqlite3_int64 rowid,
 }
 
 /* Appends the stored property values of object O, stored as ROWID, to
- * PENDING, to be placed by json_place_propvals().
+ * PENDING, to be placed by json_place_propvals().  With SKIP_LARGE, large
+ * values (which don't refer to anonymous objects) are not read, and are
+ * given as values of type TYPE_UNLOADED.
  */
 bool
 SqliteDatabase::read_propvals(Object *o, sqlite3_int64 rowid,
-			      std::vector<PendingPropval>& pending)
+			      std::vector<PendingPropval>& pending,
+			      bool skip_large)
 {
     {
-	Stmt s(conn, "SELECT definer, name, owner, perms, type, value"
-		     " FROM propvals WHERE object = ?");
+	/* length() of a blob doesn't read it.  (Strings are stored as
+	 * blobs.)
+	 */
+#define LARGE "(NOT has_anon AND type IN (2, 4, 10) AND length(value) > ?2)"
+	Stmt s(conn, skip_large
+		     ? "SELECT definer, name, owner, perms, type,"
+		       " CASE WHEN " LARGE " THEN NULL ELSE value END, " LARGE
+		       " FROM propvals WHERE object = ?1"
+		     : "SELECT definer, name, owner, perms, type, value"
+		       " FROM propvals WHERE object = ?");
+#undef LARGE
 	PendingPropval p;
 	int rc;
 
+	static_assert(_TYPE_STR == 2 && _TYPE_LIST == 4 && _TYPE_MAP == 10,
+		      "type codes in the query above");
 	p.object = o;
 	s.bind_int(1, rowid);
+	if (skip_large)
+	    s.bind_int(2, large_value);
 	while ((rc = s.step()) == SQLITE_ROW) {
 	    sqlite3_int64 definer = s.col_int(0);
 
@@ -662,6 +678,12 @@ SqliteDatabase::read_propvals(Object *o, sqlite3_int64 rowid,
 	    p.name = s.col_blob(1);
 	    p.owner = (int) s.col_int(2);
 	    p.perms = (int) s.col_int(3);
+	    if (skip_large && s.col_int(6)) {
+		p.value.type = TYPE_UNLOADED;
+		p.value.v.num = 0;
+		pending.push_back(p);
+		continue;
+	    }
 	    p.value = column_value(s, 4);
 	    if (p.value.type == TYPE_NONE && s.col_int(4) != TYPE_NONE) {
 		errlog("SQLITE: Bad value for property \"%s\" of object %lld\n",
@@ -819,8 +841,9 @@ SqliteDatabase::read_anon_pins(void)
     return true;
 }
 
+/* Loads the property values of O, which are unloaded. */
 void
-SqliteDatabase::fault_propvals(Object *o)
+SqliteDatabase::load_values(Object *o, bool skip_large)
 {
     static bool failing = false;
     std::vector<PendingPropval> pending;
@@ -828,13 +851,14 @@ SqliteDatabase::fault_propvals(Object *o)
     bool ok;
 
     sqlite_io = true;
-    ok = read_propvals(o, rowid_of(o), pending)
+    ok = read_propvals(o, rowid_of(o), pending, skip_large)
 	 && json_place_propvals(o, pending, 0, pending.size());
     sqlite_io = was_io;
     for (size_t i = 0; i < pending.size(); i++)
 	free_var(pending[i].value);	/* only those not placed */
 
     o->unloaded = false;
+    o->unloaded_values = 0;
     if (!ok) {
 	o->nval = 0;
 	o->propval = 0;
@@ -844,6 +868,9 @@ SqliteDatabase::fault_propvals(Object *o)
 	}
 	return;
     }
+    for (unsigned i = 0; i < o->nval; i++)
+	if (o->propval[i].var.type == TYPE_UNLOADED)
+	    o->unloaded_values++;
 
     /* The values now hold the references. */
     release_pins(o);
@@ -851,8 +878,79 @@ SqliteDatabase::fault_propvals(Object *o)
     cache_loads++;
 }
 
+void
+SqliteDatabase::fault_slots(Object *o)
+{
+    load_values(o, true);
+}
+
+void
+SqliteDatabase::fault_propvals(Object *o)
+{
+    if (o->unloaded)
+	load_values(o, false);
+    else
+	for (unsigned i = 0; i < o->nval && o->unloaded_values; i++)
+	    if (o->propval[i].var.type == TYPE_UNLOADED)
+		fault_value(o, i);
+}
+
+/* Loads the value in slot SLOT of O, which was left out or unloaded as a
+ * large one.
+ */
+void
+SqliteDatabase::fault_value(Object *o, int slot)
+{
+    static bool failing = false;
+    std::vector<std::pair<Object *, int> > layout;
+    sqlite3_int64 rowid = rowid_of(o);
+    Pval *p = &o->propval[slot];
+    bool was_io = sqlite_io;
+    Var v;
+
+    v.type = TYPE_NONE;
+    priv_property_layout(o, layout);
+    sqlite_io = true;
+    if ((size_t) slot < layout.size() && layout.size() == o->nval) {
+	Stmt s(conn, "SELECT type, value FROM propvals"
+		     " WHERE object = ? AND definer = ? AND name = ?");
+	Object *definer = layout[slot].first;
+	const char *name = definer->propdefs.l[layout[slot].second].name;
+
+	s.bind_int(1, rowid);
+	s.bind_int(2, definer == o ? rowid : rowid_of(definer));
+	s.bind_blob(3, name, strlen(name));
+	if (s.step() == SQLITE_ROW)
+	    v = column_value(s, 0);
+	else
+	    errlog("SQLITE: Cannot read property \"%s\" of object %lld%s%s\n",
+		   name, (long long) rowid, conn.h ? ": " : "",
+		   conn.h ? sqlite3_errmsg(conn.h) : "");
+    }
+    sqlite_io = was_io;
+
+    o->unloaded_values--;
+    if (v.type == TYPE_NONE) {
+	p->var = clear;
+	if (!failing) {
+	    failing = true;
+	    panic("SQLITE: Cannot load a property value of an object");
+	}
+	return;
+    }
+
+    size_t n = value_bytes(v) - sizeof(Var);
+
+    p->var = v;
+    p->cache |= PV_LARGE | PV_REFERENCED;
+    o->has_large = true;
+    o->value_bytes += n;
+    cache_bytes += n;
+    cache_loads++;
+}
+
 /* Brings what permanent object O is charged for its loaded values (or
- * programs) up to date.
+ * programs) up to date, and marks the large ones among them.
  */
 void
 SqliteDatabase::charge_values(Object *o)
@@ -861,10 +959,22 @@ SqliteDatabase::charge_values(Object *o)
 
     if (o->id == NOTHING)
 	return;
+    o->has_large = false;
     if (!o->unloaded) {
 	n = o->nval * sizeof(Pval);
-	for (unsigned i = 0; i < o->nval; i++)
-	    n += value_bytes(o->propval[i].var);
+	for (unsigned i = 0; i < o->nval; i++) {
+	    Pval *p = &o->propval[i];
+	    size_t bytes = value_bytes(p->var);
+
+	    n += bytes;
+	    if ((p->var.type == TYPE_STR || p->var.is_collection())
+		&& p->var.type != TYPE_ANON
+		&& bytes > (size_t) large_value) {
+		p->cache |= PV_LARGE;
+		o->has_large = true;
+	    } else
+		p->cache &= ~PV_LARGE;
+	}
     }
     cache_bytes += n - o->value_bytes;
     o->value_bytes = n;
@@ -929,8 +1039,69 @@ SqliteDatabase::unload_propvals(Object *o)
     o->propval = 0;
     o->nval = 0;
     o->unloaded = true;
+    o->unloaded_values = 0;
     charge_values(o);
     return true;
+}
+
+/* Unloads the loaded value in slot SLOT of permanent object O, which must
+ * be unchanged like for unload_propvals().  Returns false if it must stay
+ * loaded: values that refer to anonymous objects go with their object.
+ */
+bool
+SqliteDatabase::evict_value(Object *o, unsigned slot)
+{
+    Pval *p = &o->propval[slot];
+    std::vector<Var> pins;
+    bool unstorable = false;
+
+    if (p->var.type == TYPE_UNLOADED)
+	return false;
+    if (p->var.is_collection())
+	collect_anons(p->var, pins, &unstorable);
+    if (unstorable || !pins.empty()) {
+	for (Var& v : pins)
+	    free_var(v);
+	p->cache &= ~PV_LARGE;
+	return false;
+    }
+
+    size_t n = value_bytes(p->var) - sizeof(Var);
+
+    if (n > o->value_bytes)
+	n = o->value_bytes;
+    free_var(p->var);
+    p->var.type = TYPE_UNLOADED;
+    p->var.v.num = 0;
+    o->unloaded_values++;
+    o->value_bytes -= n;
+    cache_bytes -= n;
+    return true;
+}
+
+/* Unloads the large values of O that haven't been read since the last
+ * call, or with ALL all of them.
+ */
+void
+SqliteDatabase::evict_large(Object *o, bool all)
+{
+    bool any = false, left = false;
+
+    if (!o->unloaded)
+	for (unsigned i = 0; i < o->nval; i++) {
+	    Pval *p = &o->propval[i];
+
+	    if (!(p->cache & PV_LARGE) || p->var.type == TYPE_UNLOADED)
+		continue;
+	    if (!all && (p->cache & PV_REFERENCED)) {
+		p->cache &= ~PV_REFERENCED;
+		left = true;
+	    } else if (evict_value(o, i))
+		any = true;
+	}
+    o->has_large = left;
+    if (any)
+	cache_evictions++;
 }
 
 /* Whether what is loaded of object O is certain to be on disk. */
@@ -991,6 +1162,10 @@ SqliteDatabase::evict(void)
 		evict_random = evict_random * 1103515245u + 12345u;
 		if (evict_random & 0x10000)
 		    continue;
+		if (evict_random & 0x20000) {
+		    evict_large(o, true);
+		    continue;
+		}
 	    }
 	    evict_object(o);
 	}
@@ -1006,6 +1181,8 @@ SqliteDatabase::evict(void)
 
 	if (!o || !(o->value_bytes || o->program_bytes) || !evictable(o))
 	    continue;
+	if (o->has_large)
+	    evict_large(o, false);
 	if (o->referenced)
 	    o->referenced = false;
 	else

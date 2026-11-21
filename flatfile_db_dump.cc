@@ -178,6 +178,7 @@ FlatFileDatabase::read_propval(DbReader& r, Pval * p)
     p->var = r.read_var();
     p->owner = r.read_objid();
     p->perms = r.read_num();
+    p->cache = 0;
 }
 
 void
@@ -375,7 +376,7 @@ FlatFileDatabase::ng_write_object(DbWriter& w, Objid oid)
     for (i = 0; i < o->propdefs.cur_length; i++)
 	write_propdef(w, &o->propdefs.l[i]);
 
-    bool unloaded = o->unloaded;
+    bool unloaded = !values_loaded(o);
 
     need_propvals(o);
     nprops = o->nval;
