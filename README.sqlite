@@ -102,6 +102,16 @@ more than the limit, the server drops those of objects not used recently,
 and single large values not read recently, between tasks.  It only drops what is unchanged since it was read or
 committed, so nothing is lost; the cost is reading it again on next use.
 
+The alternative to a memory limit is an idle time: give
+$server_options.sqlite_cache_seconds a number of seconds (the default
+comes from MOO_SQLITE_CACHE_SECONDS), and the server drops the property
+values and programs of objects, and single large values, that have not
+been used for about that long, however much or little is loaded.  It is
+one or the other: if both are set, the memory limit is used and the idle
+time ignored (the log says so).  The server only looks about eight times
+per idle time (at most once a second), so something may stay a little
+longer than asked.
+
 Things to know:
 
   * The limit covers property values and verb programs, measured as by

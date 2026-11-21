@@ -479,7 +479,8 @@ load_server_options(void)
 
 # undef _SVO_DO
 
-    db->set_cache_limit(server_int_option("sqlite_cache_mb", -1));
+    db->set_cache_limit(server_int_option("sqlite_cache_mb", -1),
+			server_int_option("sqlite_cache_seconds", -1));
 }
 
 static package

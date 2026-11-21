@@ -78,7 +78,9 @@ typedef struct Pval {
 
 enum {
     PV_LARGE = 1,		/* a value that is unloaded on its own */
-    PV_REFERENCED = 2		/* read since the backend last looked */
+    PV_REFERENCED = 2,		/* read since the backend last looked */
+    PV_IDLE_1 = 4,		/* the bits from here up count how often the */
+    PV_IDLE_MAX = 63		/* backend has looked since then, to this */
 };
 
 /* In a property value slot: the value is not in memory; see need_value(). */
@@ -103,6 +105,8 @@ typedef struct Object {
 				 * (and `nval' is 0); see need_propvals() */
     bool referenced;		/* used since the backend last looked */
     bool has_large;		/* some loaded value may be PV_LARGE */
+    unsigned char idle;		/* how often the backend has looked since
+				 * the object was last used */
     unsigned int unloaded_values;
 				/* slots of type TYPE_UNLOADED */
     size_t value_bytes;		/* what the backend reckons the loaded */

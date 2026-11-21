@@ -85,6 +85,13 @@
  * MOO_SQLITE_EVICT=all or =random[:seed] unloads all (or a random half)
  * of what it can at every flush(), for testing.
  *
+ * The alternative to a limit is an idle time
+ * ($server_options.sqlite_cache_seconds, MOO_SQLITE_CACHE_SECONDS):
+ * evict_idle() then looks at every object a few times per idle time and
+ * unloads what was not used the last `idle_sweeps' times it looked, under
+ * the same conditions.  Nothing records when something was used: objects
+ * and large values count the looks since (`Object::idle', PV_IDLE_*).
+ *
  * The writer thread only reads batches and talks to SQLite.  Everything
  * else (reference counts, anonymous objects, logging, mymalloc()) stays on
  * the main thread, which also releases a batch once it is done.
@@ -268,7 +275,7 @@ public:
     int32 disk_size(void) override;
     void shutdown(void) override;
     int set_dump_format(const char *format) override;
-    void set_cache_limit(int megabytes) override;
+    void set_cache_limit(int megabytes, int idle_seconds) override;
 
     Var read_anonymous(DbReader& reader) override;
     void write_anonymous(DbWriter& writer, Var v) override;
@@ -337,6 +344,7 @@ private:
     void load_values(Object *o, bool skip_large);
     bool evict_value(Object *o, unsigned slot);
     void evict_large(Object *o, bool all);
+    void evict_idle(void);
     void charge_values(Object *o);
     void charge_programs(Object *o);
     void charge_everything(void);
@@ -415,6 +423,13 @@ private:
     size_t cache_bytes = 0;		/* sum of the objects' *_bytes */
     size_t cache_limit = 0;		/* evict above this; 0 for never */
     int default_cache_mb = 0;		/* MOO_SQLITE_CACHE_MB */
+    int default_cache_seconds = 0;	/* MOO_SQLITE_CACHE_SECONDS */
+    int cache_seconds = 0;		/* without a limit: unload what has
+					 * not been used for this long */
+    int idle_interval = 1;		/* seconds between evict_idle()s */
+    int idle_sweeps = 1;		/* how many of them make cache_seconds */
+    time_t last_idle_sweep = 0;
+    bool warned_both = false;
     enum { EVICT_BUDGET, EVICT_ALL, EVICT_RANDOM } evict_mode = EVICT_BUDGET;
     unsigned evict_random = 1;		/* for EVICT_RANDOM */
     int clock_hand = 0;

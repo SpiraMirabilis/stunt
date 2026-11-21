@@ -1138,8 +1138,11 @@ void
 SqliteDatabase::evict(void)
 {
     bool over = cache_limit && cache_bytes > cache_limit;
+    bool idle = cache_seconds
+		&& time(0) - last_idle_sweep >= (time_t) idle_interval;
 
-    if (!tracking || !conn.is_open() || (evict_mode == EVICT_BUDGET && !over))
+    if (!tracking || !conn.is_open()
+	|| (evict_mode == EVICT_BUDGET && !over && !idle))
 	return;
 
     /* A renumbering changes how everything is stored, and a change to an
@@ -1172,6 +1175,11 @@ SqliteDatabase::evict(void)
 	return;
     }
 
+    if (idle) {
+	evict_idle();
+	return;
+    }
+
     for (int steps = 2 * num_objects; steps > 0 && cache_bytes > cache_limit;
 	 steps--) {
 	if (++clock_hand >= num_objects)
@@ -1187,6 +1195,55 @@ SqliteDatabase::evict(void)
 	    o->referenced = false;
 	else
 	    evict_object(o);
+    }
+}
+
+/* Unloads what has not been used the last `idle_sweeps' times this was
+ * called.  An object's count stops at 255 once there is nothing more to
+ * unload.
+ */
+void
+SqliteDatabase::evict_idle(void)
+{
+    last_idle_sweep = time(0);
+
+    for (int i = 0; i < num_objects; i++) {
+	Object *o = objects[i];
+
+	if (!o)
+	    continue;
+
+	if (o->has_large && !o->unloaded && evictable(o)) {
+	    bool any = false, left = false;
+
+	    for (unsigned k = 0; k < o->nval; k++) {
+		Pval *p = &o->propval[k];
+
+		if (!(p->cache & PV_LARGE) || p->var.type == TYPE_UNLOADED)
+		    continue;
+		if (p->cache & PV_REFERENCED)
+		    p->cache = PV_LARGE;
+		else if (p->cache / PV_IDLE_1 < PV_IDLE_MAX)
+		    p->cache += PV_IDLE_1;
+		if (p->cache / PV_IDLE_1 >= idle_sweeps && evict_value(o, k))
+		    any = true;
+		else if (p->cache & PV_LARGE)
+		    left = true;
+	    }
+	    o->has_large = left;
+	    if (any)
+		cache_evictions++;
+	}
+
+	if (o->referenced) {
+	    o->referenced = false;
+	    o->idle = 0;
+	} else if (o->idle < 254)
+	    o->idle++;
+	if (o->idle != 255 && o->idle >= idle_sweeps && evictable(o)) {
+	    evict_object(o);
+	    o->idle = 255;
+	}
     }
 }
 

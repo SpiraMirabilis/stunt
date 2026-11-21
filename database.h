@@ -689,7 +689,8 @@ public:
 
     /**** memory ****/
 
-    virtual void set_cache_limit(int megabytes) {}
+    virtual void set_cache_limit(int megabytes, int idle_seconds) {}
+				/* A negative value means "not given". */
 				/* For a backend that can unload parts of the
 				 * database that are safely on disk: how much
 				 * of that it should keep in memory (0 for

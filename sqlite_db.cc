@@ -466,7 +466,7 @@ SqliteDatabase::finish_batch(Batch *b)
 
     if (ok) {
 	/* What changed may have changed in size. */
-	if (cache_limit || evict_mode != EVICT_BUDGET)
+	if (cache_limit || cache_seconds || evict_mode != EVICT_BUDGET)
 	    for (auto& w : b->work_parts) {
 		charge_values(w.first);
 		charge_programs(w.first);
@@ -1011,6 +1011,9 @@ SqliteDatabase::initialize(int *pargc, char ***pargv)
     const char *cache = getenv("MOO_SQLITE_CACHE_MB");
     if (cache && atoi(cache) > 0)
 	default_cache_mb = atoi(cache);
+    const char *idle = getenv("MOO_SQLITE_CACHE_SECONDS");
+    if (idle && atoi(idle) > 0)
+	default_cache_seconds = atoi(idle);
     const char *large = getenv("MOO_SQLITE_LARGE_VALUE");
     if (large && atol(large) >= 0)
 	large_value = atol(large);
@@ -1150,12 +1153,35 @@ SqliteDatabase::flush(enum db_flush_type type)
 }
 
 void
-SqliteDatabase::set_cache_limit(int megabytes)
+SqliteDatabase::set_cache_limit(int megabytes, int idle_seconds)
 {
     if (flat_mode)
 	return;
     if (megabytes < 0)
 	megabytes = default_cache_mb;
+    if (idle_seconds < 0)
+	idle_seconds = default_cache_seconds;
+    /* It is one or the other. */
+    if (megabytes && idle_seconds && !warned_both)
+	oklog("SQLITE: both a memory limit and an idle time are set; "
+	      "using the memory limit\n");
+    warned_both = megabytes && idle_seconds;
+    if (megabytes)
+	idle_seconds = 0;
+    if (idle_seconds != cache_seconds) {
+	cache_seconds = idle_seconds;
+	if (idle_seconds) {
+	    /* Look about eight times per idle time. */
+	    idle_interval = idle_seconds / 8 > 0 ? idle_seconds / 8 : 1;
+	    idle_sweeps = (idle_seconds + idle_interval - 1) / idle_interval;
+	    if (idle_sweeps > PV_IDLE_MAX)
+		idle_sweeps = PV_IDLE_MAX;
+	    last_idle_sweep = time(0);
+	    charge_everything();	/* marks the large values */
+	    oklog("SQLITE: unloading property values and verb programs "
+		  "not used for %d seconds\n", idle_seconds);
+	}
+    }
 
     size_t limit = (size_t) megabytes * 1024 * 1024;
 
@@ -1168,7 +1194,7 @@ SqliteDatabase::set_cache_limit(int megabytes)
 	oklog("SQLITE: keeping at most %d MB of property values and verb "
 	      "programs loaded (%lu MB now)\n", megabytes,
 	      (unsigned long) (cache_bytes >> 20));
-    else
+    else if (!cache_seconds)
 	oklog("SQLITE: no limit on loaded property values and verb programs\n");
 }
 
