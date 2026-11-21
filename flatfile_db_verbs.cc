@@ -578,7 +578,7 @@ FlatFileDatabase::verb_program(const VerbRef& vr)
     verbdef_of(vr, "DB_VERB_PROGRAM");
     p = need_program(o, vr.index);
     if (p == unloaded_program)	/* it could not be loaded */
-	p = 0;
+	return program_ref(unloadable_program());
 
     return program_ref(p ? p : null_program());
 }

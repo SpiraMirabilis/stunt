@@ -54,6 +54,30 @@ null_program(void)
     return p;
 }
 
+/* The program run in place of a verb whose stored code could not be
+ * loaded.  It is never stored, so the verb's code in the database stays
+ * as it is.
+ */
+Program *
+unloadable_program(void)
+{
+    static Program *p = 0;
+    Var code, errors;
+
+    if (!p) {
+	code = new_list(1);
+	code.v.list[1].type = TYPE_STR;
+	code.v.list[1].v.str =
+	    str_dup("raise(E_VERBNF, \"Verb code could not be loaded\", {this, verb});");
+	p = parse_list_as_program(code, &errors);
+	if (!p)
+	    panic("Can't create the unloadable program!");
+	free_var(code);
+	free_var(errors);
+    }
+    return p;
+}
+
 Program *
 program_ref(Program * p)
 {
