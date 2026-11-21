@@ -246,7 +246,7 @@ class TestJson < Test::Unit::TestCase
     end
   end
 
-  def test_that_generate_json_turns_moo_binary_string_encoded_values_into_escaped_strings
+  def test_that_generate_json_escapes_control_characters
     run_test_as('wizard') do
       assert_equal "{\"foo\":\"bar\\\"baz\"}", generate_json({"foo" => "bar\\\"baz"})
       assert_equal "{\"foo\":\"bar\\\\baz\"}", generate_json({"foo" => "bar\\\\baz"})
@@ -254,13 +254,18 @@ class TestJson < Test::Unit::TestCase
       assert_equal "{\"foo\":\"bar/baz\"}", generate_json({"foo" => "bar\/baz"})
       assert_equal "{\"foo\":\"bar/baz\"}", generate_json({"foo" => "bar/baz"})
 
-      assert_equal "{\"foo\":\"bar\\bbaz\"}", generate_json({"foo" => "bar~08baz"})
-      assert_equal "{\"foo\":\"bar\\fbaz\"}", generate_json({"foo" => "bar~0Cbaz"})
-      assert_equal "{\"foo\":\"bar\\nbaz\"}", generate_json({"foo" => "bar~0Abaz"})
-      assert_equal "{\"foo\":\"bar\\rbaz\"}", generate_json({"foo" => "bar~0Dbaz"})
+      assert_equal '"bar\\bbaz"', _(%q|generate_json("bar\x08baz")|)
+      assert_equal '"bar\\fbaz"', _(%q|generate_json("bar\x0Cbaz")|)
+      assert_equal '"bar\\nbaz"', _(%q|generate_json("bar\nbaz")|)
+      assert_equal '"bar\\rbaz"', _(%q|generate_json("bar\rbaz")|)
       assert_equal "{\"foo\":\"bar\\tbaz\"}", generate_json({"foo" => "bar\tbaz"})
+      assert_equal '"\\u0000\\u0001\\u001B\\u001F "', _(%q|generate_json("\0\x01\e\x1F\x20")|)
+      assert_equal 1, _(%q|generate_json("\x7F") == "\"\x7F\""|)
 
-      # everything else is just passed, as is
+      # "~XX" is ordinary text
+      assert_equal "{\"foo\":\"bar~08baz\"}", generate_json({"foo" => "bar~08baz"})
+      assert_equal "{\"foo\":\"bar~0Abaz\"}", generate_json({"foo" => "bar~0Abaz"})
+      assert_equal "{\"foo\":\"~10 dollars\"}", generate_json({"foo" => "~10 dollars"})
       assert_equal "{\"foo\":\"bar~20baz\"}", generate_json({"foo" => "bar~20baz"})
       assert_equal "{\"foo\":\"bar~zzbaz\"}", generate_json({"foo" => "bar~zzbaz"})
       assert_equal "{\"foo\":\"bar~f\"}", generate_json({"foo" => "bar~f"})
@@ -268,7 +273,7 @@ class TestJson < Test::Unit::TestCase
     end
   end
 
-  def test_that_parse_json_turns_escaped_strings_into_moo_binary_string_encoded_values
+  def test_that_parse_json_turns_escapes_into_characters
     run_test_as('wizard') do
       assert_equal({"foo" => "bar\"baz"}, parse_json('{\"foo\":\"bar\\\\\\"baz\"}'))
       assert_equal({"foo" => "bar\\baz"}, parse_json('{\"foo\":\"bar\\\\\\\\baz\"}'))
@@ -276,10 +281,10 @@ class TestJson < Test::Unit::TestCase
       assert_equal({"foo" => "bar/baz"}, parse_json('{\"foo\":\"bar\\/baz\"}'))
       assert_equal({"foo" => "bar/baz"}, parse_json('{\"foo\":\"bar/baz\"}'))
 
-      assert_equal({"foo" => "bar~08baz"}, parse_json('{\"foo\":\"bar\\\\bbaz\"}'))
-      assert_equal({"foo" => "bar~0Cbaz"}, parse_json('{\"foo\":\"bar\\\\fbaz\"}'))
-      assert_equal({"foo" => "bar~0Abaz"}, parse_json('{\"foo\":\"bar\\\\nbaz\"}'))
-      assert_equal({"foo" => "bar~0Dbaz"}, parse_json('{\"foo\":\"bar\\\\rbaz\"}'))
+      assert_equal 1, _(%q|parse_json("\"bar\\\\bbaz\"") == "bar\x08baz"|)
+      assert_equal 1, _(%q|parse_json("\"bar\\\\fbaz\"") == "bar\x0Cbaz"|)
+      assert_equal 1, _(%q|parse_json("\"bar\\\\nbaz\"") == "bar\nbaz"|)
+      assert_equal 1, _(%q|parse_json("\"bar\\\\rbaz\"") == "bar\rbaz"|)
       assert_equal({"foo" => "bar\tbaz"}, parse_json('{\"foo\":\"bar\\\\tbaz\"}'))
 
       # ignore other escapes... this includes \u (Unicode) for the time being
@@ -290,22 +295,38 @@ class TestJson < Test::Unit::TestCase
     end
   end
 
-  def test_that_json_with_unicode_escapes_parse_into_binary_strings
+  def test_that_json_with_unicode_escapes_parse_into_characters
     run_test_as('programmer') do
-      assert_equal(["~0A", "~0D", "~1B", "~7F"], parse_json('[\"\\\\u000A\",\"\\\\u000D\",\"\\\\u001b\",\"\\\\u007f\"]'))
-      assert_equal(["~C2~80", "~C3~B8", "~C8~80", "~DF~BF"], parse_json('[\"\\\\u0080\",\"\\\\u00f8\",\"\\\\u0200\",\"\\\\u07ff\"]'))
-      assert_equal(["~E0~A0~80", "~EF~BF~BF"], parse_json('[\"\\\\u0800\",\"\\\\uffff\"]'))
-      assert_equal(["~F0~90~80~80", "~F0~9D~84~9E"], parse_json('[\"\\\\ud800\\\\udc00\",\"\\\\ud834\\\\udd1e\"]'))
-      assert_equal(["~0A~0D~1B~7F"], parse_json('[\"\\\\u000A\\\\u000D\\\\u001b\\\\u007f\"]'))
-      assert_equal(["~C2~80~C3~B8~C8~80~DF~BF"], parse_json('[\"\\\\u0080\\\\u00f8\\\\u0200\\\\u07ff\"]'))
-      assert_equal(["~0A~C8~80~0D~F0~90~80~80"], parse_json('[\"\\\\u000A\\\\u0200\\\\u000D\\\\ud800\\\\udc00\"]'))
+      assert_equal 1, _(%q|parse_json("[\"\\\\u000A\",\"\\\\u000D\",\"\\\\u001b\",\"\\\\u007f\",\"\\\\u0000\"]") == {"\n", "\r", "\e", "\x7F", "\0"}|)
+      assert_equal 1, _(%q|parse_json("[\"\\\\u0080\",\"\\\\u00f8\",\"\\\\u0200\",\"\\\\u07ff\"]") == {"\u{80}", "\u{F8}", "\u{200}", "\u{7FF}"}|)
+      assert_equal 1, _(%q|parse_json("[\"\\\\u0800\",\"\\\\uffff\"]") == {"\u{800}", "\u{FFFF}"}|)
+      assert_equal 1, _(%q|parse_json("[\"\\\\ud800\\\\udc00\",\"\\\\ud834\\\\udd1e\",\"\\\\udbff\\\\udfff\"]") == {"\u{10000}", "\u{1D11E}", "\u{10FFFF}"}|)
+      assert_equal [4, 0x200, 0x10000], eval(%q|x = parse_json("[\"\\\\u000A\\\\u0200\\\\u000D\\\\ud800\\\\udc00\"]")[1]; return {length(x), ord(x[2]), ord(x[4])};|)
     end
   end
 
-  def test_that_binary_strings_with_escaped_control_characters_generate_unicode_escapes
+  def test_that_a_surrogate_on_its_own_parses_into_the_replacement_character
     run_test_as('programmer') do
-      assert_equal '["\\u0000","\\u0001","\\u001B","\\u001F","~20","~7F"]', generate_json(["~00", "~01", "~1B", "~1F", "~20", "~7F"])
-      assert_equal '["\\u0000\\u0001","\\u001B\\u001F","~20~7F"]', generate_json(["~00~01", "~1B~1F", "~20~7F"])
+      # high alone, low alone, high before an ordinary escape, two highs and a low
+      assert_equal [0xFFFD], eval(%q|x = parse_json("\"\\\\ud800\""); return {ord(x)};|)
+      assert_equal [0xFFFD], eval(%q|x = parse_json("\"\\\\udc00\""); return {ord(x)};|)
+      assert_equal [0xFFFD, 0x41, 0x62], eval(%q|x = parse_json("\"\\\\ud800\\\\u0041b\""); return {ord(x[1]), ord(x[2]), ord(x[3])};|)
+      assert_equal [2, 0xFFFD, 0x1D11E], eval(%q|x = parse_json("\"\\\\ud800\\\\ud834\\\\udd1e\""); return {length(x), ord(x[1]), ord(x[2])};|)
+      assert_equal [0xFFFD, 0x78], eval(%q|x = parse_json("\"\\\\ud800x\""); return {ord(x[1]), ord(x[2])};|)
+    end
+  end
+
+  def test_that_non_ascii_characters_pass_through_json_unescaped
+    run_test_as('programmer') do
+      assert_equal 1, _(%q|generate_json("\u{F8}\u{1D11E}") == "\"\u{F8}\u{1D11E}\""|)
+      assert_equal 1, _(%q|parse_json("\"\u{F8}\u{1D11E}\"") == "\u{F8}\u{1D11E}"|)
+    end
+  end
+
+  def test_that_every_string_round_trips
+    run_test_as('programmer') do
+      assert_equal 1, eval(%q|x = "a\0b\nc\rd\te\ef\x01g\x1F\"h\\\\i/~0A~10 \u{F8}\u{800}\u{1D11E}"; return equal(x, parse_json(generate_json(x)));|)
+      assert_equal 1, eval(%q|x = [chr(1, 2, 3) -> {"~00", chr(127, 128, 65533)}]; return equal(x, parse_json(generate_json(x)));|)
     end
   end
 
