@@ -26,6 +26,7 @@
 #include "server.h"
 #include "streams.h"
 #include "structures.h"
+#include "utf8.h"
 #include "utils.h"
 
 static enum {
@@ -34,6 +35,8 @@ static enum {
 static int listening = 0;
 static server_listener slistener;
 static int binary = 0;
+static int encoding = ENC_UTF8;
+static TextDecoder decoder;
 
 const char *
 network_protocol_name(void)
@@ -81,7 +84,14 @@ network_listen(network_listener nl)
 int
 network_send_line(network_handle nh, StrView line, int flush_ok)
 {
-    printf("%s\n", line);
+    std::string converted;
+
+    if (encoding != ENC_UTF8
+	&& text_encode(encoding, line.p, line.len, converted))
+	fwrite(converted.data(), 1, converted.size(), stdout);
+    else
+	fwrite(line.p, 1, line.len, stdout);
+    putchar('\n');
     fflush(stdout);
 
     return 1;
@@ -114,6 +124,20 @@ void
 network_set_connection_binary(network_handle nh, int do_binary)
 {
     binary = do_binary;
+    text_decoder_reset(&decoder);
+}
+
+void
+network_set_connection_encoding(network_handle nh, int new_encoding)
+{
+    encoding = new_encoding;
+    text_decoder_reset(&decoder);
+}
+
+int
+network_connection_encoding(network_handle nh)
+{
+    return encoding;
 }
 
 #define NETWORK_CO_TABLE(DEFINE, nh, value, _)
@@ -202,6 +226,16 @@ network_process_io(int timeout)
 			 ptr++) {
 			unsigned char c = *ptr;
 
+			if (c >= 0x80) {
+			    char out[4];
+			    int n = text_decode_high_byte(encoding, &decoder,
+							  c, out);
+
+			    if (n)
+				stream_add_bytes(s, out, n);
+			    continue;
+			}
+			text_decoder_reset(&decoder);
 			if (isgraph(c) || c == ' ' || c == '\t')
 			    stream_add_char(s, c);
 #ifdef INPUT_APPLY_BACKSPACE

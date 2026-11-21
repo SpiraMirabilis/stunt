@@ -142,6 +142,16 @@ extern void network_resume_input(network_handle nh);
 				 * given connection.
 				 */
 
+extern void network_set_connection_encoding(network_handle, int encoding);
+extern int network_connection_encoding(network_handle);
+				/* The text encoding (enum text_encoding in
+				 * utf8.h) of the connection: input lines are
+				 * converted from it and lines sent with
+				 * network_send_line() are converted to it.
+				 * Binary input and network_send_bytes() are
+				 * not affected.
+				 */
+
 extern void network_set_connection_binary(network_handle, int);
 				/* Set the given connection into or out of
 				 * `binary input mode'.

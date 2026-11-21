@@ -88,8 +88,10 @@ stream_add_char(Stream * s, char c)
 void
 stream_delete_char(Stream * s)
 {
-    if (s->current > 0)
-      s->current--;
+    /* the stream holds UTF-8: remove the continuation bytes too */
+    while (s->current > 0
+	   && ((unsigned char) s->buffer[--s->current] & 0xC0) == 0x80)
+	;
 }
 
 void

@@ -58,6 +58,7 @@
 #include "tasks.h"
 #include "timers.h"
 #include "unparse.h"
+#include "utf8.h"
 #include "utils.h"
 #include "version.h"
 
@@ -791,6 +792,17 @@ init_cmdline(int argc, char *argv[])
 	       H->binary = is_true(VALUE);				\
 	       network_set_connection_binary(H->nhandle, H->binary);	\
 	   })								\
+    DEFINE(encoding, _, TYPE_STR, str,					\
+	   str_dup(text_encoding_name(					\
+		       network_connection_encoding(H->nhandle))),	\
+	   {								\
+	       int enc = VALUE.type != TYPE_STR ? -1			\
+		   : text_encoding_by_name(VALUE.v.str.data(),		\
+					   VALUE.v.str.bytes());	\
+	       if (enc < 0)						\
+		   return 0;						\
+	       network_set_connection_encoding(H->nhandle, enc);	\
+	   })								\
 
 static int
 server_set_connection_option(shandle * h, const char *option, Var value)
@@ -1321,6 +1333,20 @@ server_new_connection(server_listener sl, network_handle nh, int outbound)
     h->outbound = outbound;
     h->binary = 0;
     h->print_messages = l ? l->print_messages : !outbound;
+    {
+	/* $server_options.default_encoding, per listener as the
+	 * connection messages are; anything unknown means UTF-8 */
+	Var enc;
+
+	if (get_server_option(h->listener, "default_encoding", &enc)) {
+	    int e = enc.type != TYPE_STR ? -1
+		: text_encoding_by_name(enc.v.str.data(), enc.v.str.bytes());
+
+	    if (e >= 0)
+		network_set_connection_encoding(nh, e);
+	    free_var(enc);
+	}
+    }
 
     if (l || !outbound) {
 	new_input_task(h->tasks, "", 0);

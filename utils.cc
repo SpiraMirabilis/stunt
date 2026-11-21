@@ -860,10 +860,23 @@ void
 stream_add_raw_bytes_to_clean(Stream *s, const char *buffer, int buflen)
 {
     int i;
+    TextDecoder d;
 
+    /* The bytes are UTF-8 text.  Control characters and bytes that
+     * are not valid UTF-8 are dropped. */
+    text_decoder_reset(&d);
     for (i = 0; i < buflen; i++) {
 	unsigned char c = buffer[i];
 
+	if (c >= 0x80) {
+	    char out[4];
+	    int n = text_decode_high_byte(ENC_UTF8, &d, c, out);
+
+	    if (n)
+		stream_add_bytes(s, out, n);
+	    continue;
+	}
+	text_decoder_reset(&d);
 	if (isgraph(c) || c == ' ')
 	    stream_add_char(s, c);
 	/* else

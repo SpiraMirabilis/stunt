@@ -104,6 +104,51 @@ extern std::string utf8_from_latin1(const char *p, int len);
  * case fold to the same character.  This is Unicode's simple case
  * folding, so one character always folds to one character.
  */
+/*
+ * Text encodings of connections and files.  Strings inside the server
+ * are always UTF-8; these convert at the edges.
+ */
+enum text_encoding { ENC_UTF8 = 0, ENC_LATIN1 = 1, ENC_ASCII = 2 };
+
+/* -1 when the name is not known.  Case is ignored. */
+extern int text_encoding_by_name(const char *name, int len);
+extern const char *text_encoding_name(int enc);
+
+/* Decoding state of an input that arrives a few bytes at a time. */
+struct TextDecoder {
+    unsigned char pend[4];
+    int npend, need;
+};
+
+static inline void
+text_decoder_reset(TextDecoder *d)
+{
+    d->npend = d->need = 0;
+}
+
+/*
+ * Feed one input byte >= 0x80.  When the byte completes a character,
+ * its UTF-8 form goes to `out' and the result is its length; otherwise
+ * the result is 0.  Bytes that are not valid in the encoding and the
+ * control characters U+0080 to U+009F are dropped.  The caller resets
+ * the decoder when it sees a byte < 0x80.
+ */
+extern int text_decode_high_byte(int enc, TextDecoder *d, unsigned char c,
+				 char out[4]);
+
+/*
+ * Convert UTF-8 text to the encoding.  A character the encoding lacks
+ * becomes '?'.  Returns false, leaving `out' alone, when the text
+ * needs no change.
+ */
+extern bool text_encode(int enc, const char *p, int len, std::string& out);
+
+/*
+ * Convert bytes in the encoding to UTF-8, a whole buffer at a time.
+ * Invalid input is dropped; nothing else is filtered.
+ */
+extern std::string text_decode(int enc, const char *p, int len);
+
 extern unsigned unicode_fold_slow(unsigned cp);
 static inline unsigned
 unicode_fold(unsigned cp)

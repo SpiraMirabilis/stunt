@@ -38,6 +38,7 @@
 #include "structures.h"
 #include "storage.h"
 #include "timers.h"
+#include "utf8.h"
 #include "utils.h"
 
 static struct proto proto;
@@ -78,6 +79,8 @@ typedef struct nhandle {
     int output_length;
     int output_lines_flushed;
     int outbound, binary;
+    int encoding;		/* enum text_encoding */
+    TextDecoder decoder;
 #if NETWORK_PROTOCOL == NP_TCP
     int client_echo;
 #endif
@@ -271,6 +274,17 @@ pull_input(nhandle * h)
 	    for (ptr = buffer, end = buffer + count; ptr < end; ptr++) {
 		unsigned char c = *ptr;
 
+		if (c >= 0x80) {
+		    char out[4];
+		    int n = text_decode_high_byte(h->encoding, &h->decoder,
+						  c, out);
+
+		    if (n)
+			stream_add_bytes(s, out, n);
+		    h->last_input_was_CR = 0;
+		    continue;
+		}
+		text_decoder_reset(&h->decoder);
 		if (isgraph(c) || c == ' ' || c == '\t')
 		    stream_add_char(s, c);
 #ifdef INPUT_APPLY_BACKSPACE
@@ -322,6 +336,8 @@ new_nhandle(int rfd, int wfd, const char *local_name, const char *remote_name,
     h->output_lines_flushed = 0;
     h->outbound = outbound;
     h->binary = 0;
+    h->encoding = ENC_UTF8;
+    text_decoder_reset(&h->decoder);
 #if NETWORK_PROTOCOL == NP_TCP
     h->client_echo = 1;
 #endif
@@ -535,6 +551,13 @@ network_listen(network_listener nl)
 int
 network_send_line(network_handle nh, StrView line, int flush_ok)
 {
+    nhandle *h = (nhandle *) nh.ptr;
+    std::string converted;
+
+    if (h->encoding != ENC_UTF8
+	&& text_encode(h->encoding, line.p, line.len, converted))
+	return enqueue_output(nh, converted.data(), converted.size(), 1,
+			      flush_ok);
     return enqueue_output(nh, line.p, line.len, 1, flush_ok);
 }
 
@@ -619,6 +642,24 @@ network_set_connection_binary(network_handle nh, int do_binary)
     nhandle *h = (nhandle *)nh.ptr;
 
     h->binary = do_binary;
+    text_decoder_reset(&h->decoder);
+}
+
+void
+network_set_connection_encoding(network_handle nh, int encoding)
+{
+    nhandle *h = (nhandle *) nh.ptr;
+
+    h->encoding = encoding;
+    text_decoder_reset(&h->decoder);
+}
+
+int
+network_connection_encoding(network_handle nh)
+{
+    nhandle *h = (nhandle *) nh.ptr;
+
+    return h->encoding;
 }
 
 #if NETWORK_PROTOCOL == NP_LOCAL
