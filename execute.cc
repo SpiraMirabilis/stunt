@@ -40,6 +40,7 @@
 #include "sym_table.h"
 #include "tasks.h"
 #include "timers.h"
+#include "unparse.h"
 #include "utils.h"
 #include "version.h"
 
@@ -1048,26 +1049,29 @@ do {								\
 		list = POP();	/* lhs except last index, should be list or str */
 		/* whole thing should mean list[index] = value OR
 		 * map[key] = value */
-		if ((list.type != TYPE_LIST && list.type != TYPE_STR &&
+		if ((list.type != TYPE_LIST && !is_strlike(list) &&
 		     list.type != TYPE_MAP)
-		    || ((list.type == TYPE_LIST || list.type == TYPE_STR) &&
+		    || ((list.type == TYPE_LIST || is_strlike(list)) &&
 			index.type != TYPE_INT)
 		    || (list.type == TYPE_MAP && index.is_collection())
-		    || (list.type == TYPE_STR && value.type != TYPE_STR)) {
+		    || (list.type == TYPE_STR && value.type != TYPE_STR)
+		    || (list.type == TYPE_BYTES && value.type != TYPE_INT)) {
 		    free_var(value);
 		    free_var(index);
 		    free_var(list);
 		    PUSH_ERROR(E_TYPE);
 		} else if ((list.type == TYPE_LIST
 		       && (index.v.num < 1 || index.v.num > list.v.list[0].v.num /* size */))
-			|| (list.type == TYPE_STR
+			|| (is_strlike(list)
 		       && (index.v.num < 1 || index.v.num > list.v.str.chars()))) {
 		    free_var(value);
 		    free_var(index);
 		    free_var(list);
 		    PUSH_ERROR(E_RANGE);
-		} else if (list.type == TYPE_STR
-			   && value.v.str.chars() != 1) {
+		} else if ((list.type == TYPE_STR
+			    && value.v.str.chars() != 1)
+			   || (list.type == TYPE_BYTES
+			       && (value.v.num < 0 || value.v.num > 255))) {
 		    free_var(value);
 		    free_var(index);
 		    free_var(list);
@@ -1088,6 +1092,8 @@ do {								\
 			free_var(res);
 			PUSH_ERROR_UNLESS_QUOTA(E_QUOTA);
 		    }
+		} else if (list.type == TYPE_BYTES) {
+		    PUSH(bytes_set(list, index.v.num, value.v.num));
 		} else {	/* TYPE_STR */
 		    /* replace one character by one character */
 		    PUSH(strrangeset(list, index.v.num, index.v.num, value));
@@ -1177,6 +1183,9 @@ do {								\
 			break;
 		    case TYPE_STR:
 			comparison = str_casecmp(lhs.v.str, rhs.v.str);
+			break;
+		    case TYPE_BYTES:
+			comparison = compare(lhs, rhs, 1);
 			break;
 		    default:
 			errlog("RUN: Impossible type in comparison: %d\n",
@@ -1280,7 +1289,8 @@ do {								\
 		if ((lhs.type == TYPE_INT || lhs.type == TYPE_FLOAT)
 		    && (rhs.type == TYPE_INT || rhs.type == TYPE_FLOAT))
 		    ans = do_add(lhs, rhs);
-		else if (lhs.type == TYPE_STR && rhs.type == TYPE_STR) {
+		else if ((lhs.type == TYPE_STR || lhs.type == TYPE_BYTES)
+			 && rhs.type == lhs.type) {
 		    char *str;
 		    int llen = lhs.v.str.bytes();
 		    int flen = llen + rhs.v.str.bytes();
@@ -1293,7 +1303,7 @@ do {								\
 			str = str_alloc(flen);
 			memcpy(str, lhs.v.str.data(), llen);
 			memcpy(str + llen, rhs.v.str.data(), flen - llen);
-			ans.type = TYPE_STR;
+			ans.type = lhs.type;
 			ans.v.str = str_seal_valid(str, lhs.v.str.chars() + rhs.v.str.chars());
 		    }
 		} else {
@@ -1366,9 +1376,9 @@ do {								\
 		index = POP();
 		list = POP();	/* should be list, string, or map */
 
-		if ((list.type != TYPE_LIST && list.type != TYPE_STR &&
+		if ((list.type != TYPE_LIST && !is_strlike(list) &&
 		     list.type != TYPE_MAP) ||
-		    ((list.type == TYPE_LIST || list.type == TYPE_STR) &&
+		    ((list.type == TYPE_LIST || is_strlike(list)) &&
 		     index.type != TYPE_INT) ||
 		    (list.type == TYPE_MAP && index.is_collection())) {
 		    free_var(index);
@@ -1395,7 +1405,7 @@ do {								\
 			free_var(index);
 			free_var(list);
 		    }
-		} else {	/* list.type == TYPE_STR */
+		} else {	/* is_strlike(list) */
 		    if (index.v.num <= 0
 			|| index.v.num > list.v.str.chars()) {
 			free_var(index);
@@ -1473,7 +1483,7 @@ do {								\
 		base = POP();	/* should be map, list or string */
 
 		if (base.type != TYPE_MAP && base.type != TYPE_LIST
-		    && base.type != TYPE_STR) {
+		    && !is_strlike(base)) {
 		    free_var(to);
 		    free_var(from);
 		    free_var(base);
@@ -1484,7 +1494,7 @@ do {								\
 		    free_var(from);
 		    free_var(base);
 		    PUSH_ERROR(E_TYPE);
-		} else if ((base.type == TYPE_LIST || base.type == TYPE_STR)
+		} else if ((base.type == TYPE_LIST || is_strlike(base))
 			   && (to.type != TYPE_INT || from.type != TYPE_INT)) {
 		    free_var(to);
 		    free_var(from);
@@ -1517,7 +1527,7 @@ do {								\
 			free_var(iterfrom);
 		    }
 		} else {
-		    int len = (base.type == TYPE_STR ? base.v.str.chars()
+		    int len = (is_strlike(base) ? base.v.str.chars()
 			       : base.v.list[0].v.num);
 		    if (from.v.num <= to.v.num
 			&& (from.v.num <= 0 || from.v.num > len
@@ -1527,7 +1537,7 @@ do {								\
 			free_var(base);
 			PUSH_ERROR(E_RANGE);
 		    } else {
-			PUSH((base.type == TYPE_STR
+			PUSH((is_strlike(base)
 			      ? substr(base, from.v.num, to.v.num)
 			      : sublist(base, from.v.num, to.v.num)));
 			/* base freed by substr/sublist */
@@ -1924,7 +1934,7 @@ do {								\
 			base = POP();	/* map, list or string */
 
 			if ((base.type != TYPE_MAP && base.type != TYPE_LIST
-			     && base.type != TYPE_STR)
+			     && !is_strlike(base))
 			    || (base.type != value.type)) {
 			    free_var(to);
 			    free_var(from);
@@ -1938,7 +1948,7 @@ do {								\
 			    free_var(base);
 			    free_var(value);
 			    PUSH_ERROR(E_TYPE);
-			} else if ((base.type == TYPE_LIST || base.type == TYPE_STR)
+			} else if ((base.type == TYPE_LIST || is_strlike(base))
 				   && (to.type != TYPE_INT || from.type != TYPE_INT)) {
 			    free_var(to);
 			    free_var(from);
@@ -2015,7 +2025,7 @@ do {								\
 			Var item, v;
 
 			item = RUN_ACTIV.base_rt_stack[i];
-			if (item.type == TYPE_STR) {
+			if (is_strlike(item)) {
 			    v.type = TYPE_INT;
 			    v.v.num = item.v.str.bytes() > 0 ? 1 : 0;
 			    PUSH(v);
@@ -2040,7 +2050,7 @@ do {								\
 			Var item, v;
 
 			item = RUN_ACTIV.base_rt_stack[i];
-			if (item.type == TYPE_STR) {
+			if (is_strlike(item)) {
 			    v.type = TYPE_INT;
 			    v.v.num = item.v.str.chars();
 			    PUSH(v);
@@ -2262,14 +2272,14 @@ do {								\
 			unsigned id = READ_BYTES(bv, bc.numbytes_var_name);
 			unsigned lab = READ_BYTES(bv, bc.numbytes_label);
 
-			if (BASE.type != TYPE_STR && BASE.type != TYPE_LIST
+			if (!is_strlike(BASE) && BASE.type != TYPE_LIST
 			    && BASE.type != TYPE_MAP) {
 			    RAISE_ERROR(E_TYPE);
 			    free_var(POP());
 			    free_var(POP());
 			    JUMP(lab);
-			} else if (BASE.type == TYPE_STR || BASE.type == TYPE_LIST) {
-			    int len = (BASE.type == TYPE_STR
+			} else if (is_strlike(BASE) || BASE.type == TYPE_LIST) {
+			    int len = (is_strlike(BASE)
 				       ? BASE.v.str.chars()
 				       : BASE.v.list[0].v.num);
 			    if (ITER.type == TYPE_NONE) {
@@ -2282,7 +2292,7 @@ do {								\
 				JUMP(lab);
 			    } else {
 				free_var(RUN_ACTIV.rt_env[id]);
-				RUN_ACTIV.rt_env[id] = (BASE.type == TYPE_STR)
+				RUN_ACTIV.rt_env[id] = (is_strlike(BASE))
 				  ? strget(BASE, ITER.v.num)
 				  : var_ref(BASE.v.list[ITER.v.num]);
 				ITER.v.num++;	/* increment iter */
@@ -2324,14 +2334,14 @@ do {								\
 			unsigned index = READ_BYTES(bv, bc.numbytes_var_name);
 			unsigned lab = READ_BYTES(bv, bc.numbytes_label);
 
-			if (BASE.type != TYPE_STR && BASE.type != TYPE_LIST
+			if (!is_strlike(BASE) && BASE.type != TYPE_LIST
 			    && BASE.type != TYPE_MAP) {
 			    RAISE_ERROR(E_TYPE);
 			    free_var(POP());
 			    free_var(POP());
 			    JUMP(lab);
-			} else if (BASE.type == TYPE_STR || BASE.type == TYPE_LIST) {
-			    int len = (BASE.type == TYPE_STR
+			} else if (is_strlike(BASE) || BASE.type == TYPE_LIST) {
+			    int len = (is_strlike(BASE)
 				       ? BASE.v.str.chars()
 				       : BASE.v.list[0].v.num);
 			    if (ITER.type == TYPE_NONE) {
@@ -2344,7 +2354,7 @@ do {								\
 				JUMP(lab);
 			    } else {
 				free_var(RUN_ACTIV.rt_env[id]);
-				RUN_ACTIV.rt_env[id] = (BASE.type == TYPE_STR)
+				RUN_ACTIV.rt_env[id] = (is_strlike(BASE))
 				  ? strget(BASE, ITER.v.num)
 				  : var_ref(BASE.v.list[ITER.v.num]);
 				free_var(RUN_ACTIV.rt_env[index]);
@@ -3343,14 +3353,37 @@ read_activ_as_pi(DbReader& r, activation * a)
     return 1;
 }
 
-void
-write_rt_env(DbWriter& w, Str *var_names, Var * rt_env, unsigned size)
+DB_Version
+stored_program_version(DbWriter& w, Program * prog, int f_index)
 {
+    /* A program compiled as DBV_Unicode that uses nothing new is the
+     * same program in DBV_Anon, and its tasks are written as that, so
+     * that a dump needing nothing new stays in the older format. */
+    if (prog->version < DBV_Unicode)
+	return prog->version;
+    if (program_needs_unicode(prog, f_index)) {
+	w.set_needs_unicode();
+	return prog->version;
+    }
+    return DBV_Anon;
+}
+
+void
+write_rt_env(DbWriter& w, Program * prog, Var * rt_env, DB_Version version)
+{
+    /* `version' is from stored_program_version(): written as an older
+     * version, the variables do not include BYTES, unless the program
+     * has a variable of its own with that name. */
+    unsigned size = prog->num_var_names;
+    bool skip = prog->version >= DBV_Unicode && version < DBV_Unicode
+	&& !program_uses_bytes_slot(prog);
     unsigned i;
 
-    w.printf("%d variables\n", size);
+    w.printf("%d variables\n", skip ? size - 1 : size);
     for (i = 0; i < size; i++) {
-	w.write_string(var_names[i]);
+	if (skip && i == SLOT_BYTES)
+	    continue;
+	w.write_string(prog->var_names[i]);
 	w.write_var(rt_env[i]);
     }
 }
@@ -3427,9 +3460,11 @@ write_activ(DbWriter& w, activation a)
 {
     register Var *v;
 
-    w.printf("language version %u\n", a.prog->version);
+    DB_Version version = stored_program_version(w, a.prog, MAIN_VECTOR);
+
+    w.printf("language version %u\n", (unsigned) version);
     w.write_program(a.prog);
-    write_rt_env(w, a.prog->var_names, a.rt_env, a.prog->num_var_names);
+    write_rt_env(w, a.prog, a.rt_env, version);
 
     w.printf("%d rt_stack slots in use\n",
 		(int) (a.top_rt_stack - a.base_rt_stack));

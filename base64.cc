@@ -63,7 +63,7 @@ bf_encode_base64(Var arglist, Byte next, void *vdata, Objid progr)
     int len;
     const char *in;
 
-    in = binary_to_raw_bytes(arglist.v.list[1].v.str, &len);
+    in = binary_to_raw_bytes(arglist.v.list[1], &len);
 
     if (!in) {
 	const package pack = make_raise_pack(E_INVARG, "Invalid binary string", var_ref(arglist.v.list[1]));
@@ -250,6 +250,6 @@ bf_decode_base64(Var arglist, Byte next, void *vdata, Objid progr)
 void
 register_base64(void)
 {
-    register_function("encode_base64", 1, 2, bf_encode_base64, TYPE_STR, TYPE_ANY);
+    register_function("encode_base64", 1, 2, bf_encode_base64, TYPE_BINARY, TYPE_ANY);
     register_function("decode_base64", 1, 2, bf_decode_base64, TYPE_STR, TYPE_ANY);
 }

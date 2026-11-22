@@ -277,6 +277,10 @@ add_literal(Var v, State * state)
 	    nv.type = TYPE_STR;
 	    nv.v.str = str_intern(v.v.str);
 	    gstate->literals[i = gstate->num_literals++] = nv;
+	} else if (v.type == TYPE_BYTES) {
+	    /* the parser's buffer belongs to its pool: take a copy */
+	    gstate->literals[i = gstate->num_literals++] =
+		bytes_new(v.v.str.data(), v.v.str.bytes());
 	} else {
 	    gstate->literals[i = gstate->num_literals++] = var_ref(v);
 	}

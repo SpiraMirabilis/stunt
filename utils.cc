@@ -330,6 +330,7 @@ complex_free_var(Var v)
 {
     switch ((int) v.type) {
     case TYPE_STR:
+    case TYPE_BYTES:
 	if (!v.v.str.is_null())
 	    free_str(v.v.str);
 	break;
@@ -400,6 +401,7 @@ complex_free_var(Var v)
 {
     switch ((int) v.type) {
     case TYPE_STR:
+    case TYPE_BYTES:
 	if (!v.v.str.is_null())
 	    free_str(v.v.str);
 	break;
@@ -445,6 +447,7 @@ complex_var_ref(Var v)
 {
     switch ((int) v.type) {
     case TYPE_STR:
+    case TYPE_BYTES:
 	addref(v.v.str.p);
 	break;
     case TYPE_FLOAT:
@@ -475,6 +478,7 @@ complex_var_ref(Var v)
 {
     switch ((int) v.type) {
     case TYPE_STR:
+    case TYPE_BYTES:
 	addref(v.v.str.p);
 	break;
     case TYPE_FLOAT:
@@ -503,6 +507,7 @@ complex_var_dup(Var v)
 {
     switch ((int) v.type) {
     case TYPE_STR:
+    case TYPE_BYTES:
 	v.v.str = str_ref(v.v.str);
 	break;
     case TYPE_FLOAT:
@@ -532,6 +537,7 @@ var_refcount(Var v)
 {
     switch ((int) v.type) {
     case TYPE_STR:
+    case TYPE_BYTES:
 	return refcount(v.v.str.p);
 	break;
     case TYPE_LIST:
@@ -559,7 +565,8 @@ is_true(Var v)
 {
     return ((v.type == TYPE_INT && v.v.num != 0)
 	    || (v.type == TYPE_FLOAT && *v.v.fnum != 0.0)
-	    || (v.type == TYPE_STR && !v.v.str.is_null() && v.v.str.bytes() != 0)
+	    || ((v.type == TYPE_STR || v.type == TYPE_BYTES)
+		&& !v.v.str.is_null() && v.v.str.bytes() != 0)
 	    || (v.type == TYPE_LIST && v.v.list[0].v.num != 0)
 	    || (v.type == TYPE_MAP && !mapempty(v)));
 }
@@ -587,6 +594,15 @@ compare(Var lhs, Var rhs, int case_matters)
 		return str_cmp(lhs.v.str, rhs.v.str);
 	    else
 		return str_casecmp(lhs.v.str, rhs.v.str);
+	case TYPE_BYTES:
+	    {
+		/* bytes compare exactly, as unsigned values */
+		int ll = lhs.v.str.bytes(), rl = rhs.v.str.bytes();
+		int c = memcmp(lhs.v.str.data(), rhs.v.str.data(),
+			       ll < rl ? ll : rl);
+
+		return c ? c : ll - rl;
+	    }
 	case TYPE_FLOAT:
 	    if (lhs.v.fnum == rhs.v.fnum)
 		return 0;
@@ -621,6 +637,10 @@ equality(Var lhs, Var rhs, int case_matters)
 		return str_eq(lhs.v.str, rhs.v.str);
 	    else
 		return str_caseeq(lhs.v.str, rhs.v.str);
+	case TYPE_BYTES:
+	    return lhs.v.str.bytes() == rhs.v.str.bytes()
+		&& !memcmp(lhs.v.str.data(), rhs.v.str.data(),
+			   lhs.v.str.bytes());
 	case TYPE_FLOAT:
 	    if (lhs.v.fnum == rhs.v.fnum)
 		return 1;
@@ -838,6 +858,7 @@ value_bytes(Var v)
 
     switch (v.type) {
     case TYPE_STR:
+    case TYPE_BYTES:
 	size += v.v.str.bytes() + 1;
 	break;
     case TYPE_FLOAT:
@@ -966,6 +987,18 @@ binary_to_raw_bytes(StrView binary, int *buflen)
 
     *buflen = stream_length(s);
     return reset_stream(s);
+}
+
+/* The bytes meant by an argument that is either a binary string
+ * ("~XX") or a bytes value.  0 for an invalid binary string. */
+const char *
+binary_to_raw_bytes(Var v, int *buflen)
+{
+    if (v.type == TYPE_BYTES) {
+	*buflen = v.v.str.bytes();
+	return v.v.str.data();
+    }
+    return binary_to_raw_bytes(StrView(v.v.str), buflen);
 }
 
 Var

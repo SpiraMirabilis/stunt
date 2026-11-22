@@ -117,6 +117,7 @@ extern const char *clean_to_raw_bytes(StrView binary, int *rawlen);
 extern void stream_add_raw_bytes_to_binary(Stream *, const char *buffer, int buflen);
 extern const char *raw_bytes_to_binary(const char *buffer, int buflen);
 extern const char *binary_to_raw_bytes(StrView binary, int *rawlen);
+extern const char *binary_to_raw_bytes(Var binary_or_bytes, int *rawlen);
 
 extern Var anonymizing_var_ref(Var v, Objid progr);
 				/* To be used in places where you

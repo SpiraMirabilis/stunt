@@ -61,4 +61,7 @@ extern void free_names(Names *);
 /* Added in DBV_Anon */
 #define SLOT_ANON	19
 
+/* Added in DBV_Unicode */
+#define SLOT_BYTES	20
+
 #endif				/* !Sym_Table_h */

@@ -93,7 +93,7 @@ static void     check_loop_name(const char *, enum loop_exit_kind);
 %token  <integer> tINTEGER
 %token  <object> tOBJECT
 %token  <real> tFLOAT
-%token  <string> tSTRING tID
+%token  <string> tSTRING tID tBYTES
 %token  <error> tERROR
 %token  tIF tELSE tELSEIF tENDIF tFOR tIN tENDFOR tRETURN tFORK tENDFORK
 %token  tWHILE tENDWHILE tTRY tENDTRY tEXCEPT tFINALLY tANY tBREAK tCONTINUE
@@ -369,6 +369,11 @@ expr:
 	| tSTRING
 		{
 		    $$ = alloc_var(TYPE_STR);
+		    $$->e.var.v.str = str_sealed($1);
+		}
+	| tBYTES
+		{
+		    $$ = alloc_var(TYPE_BYTES);
 		    $$->e.var.v.str = str_sealed($1);
 		}
 	| tOBJECT
@@ -772,12 +777,23 @@ static int              lineno, nerrors, must_rename_keywords;
 static Parser_Client    client;
 static void            *client_data;
 static Names           *local_names;
+static int              bytes_name_seen;
 
 static int
 find_id(char *name)
 {
     int slot = find_or_add_name(&local_names, name);
 
+    /* Code written before the built-in variable BYTES existed may have
+     * a variable of that name, usually spelled `bytes'.  It is the
+     * built-in variable now; keeping the spelling the program uses
+     * first leaves such code as it was written. */
+    if (slot == SLOT_BYTES && language_version >= DBV_Unicode
+	&& !bytes_name_seen) {
+	bytes_name_seen = 1;
+	free_str(local_names->names[slot]);
+	local_names->names[slot] = str_dup(name);
+    }
     dealloc_string(name);
     return slot;
 }
@@ -939,6 +955,78 @@ lex_string_escape(int c)
     }
 }
 
+/* The rest of a bytes literal, after `b"'.  Every element is one byte:
+ * a printable ASCII character or an escape.  `\xHH' is the byte HH.
+ */
+static int
+lex_bytes_literal(void)
+{
+    int c;
+
+    while (1) {
+	c = lex_getc();
+	if (c == '"')
+	    break;
+	if (c == '\n' || c == EOF) {
+	    yyerror("Missing quote");
+	    break;
+	}
+	if (c >= 0x80) {
+	    yyerror("Bytes literal may only contain ASCII characters; "
+		    "write other bytes as \\xHH");
+	    continue;
+	}
+	if (c == '\\') {
+	    c = lex_getc();
+	    switch (c) {
+	    case 'n': c = '\n'; break;
+	    case 'r': c = '\r'; break;
+	    case 't': c = '\t'; break;
+	    case 'e': c = 0x1B; break;
+	    case '0': c = '\0'; break;
+	    case 'x':
+		{
+		    int c1 = lex_getc();
+		    int h1 = hex_digit(c1);
+		    int c2 = h1 >= 0 ? lex_getc() : EOF;
+		    int h2 = h1 >= 0 ? hex_digit(c2) : -1;
+
+		    if (h2 < 0) {
+			yyerror("Invalid \\x escape in bytes literal: "
+				"expected two hexadecimal digits");
+			lex_ungetc(h1 >= 0 ? c2 : c1);
+			continue;
+		    }
+		    c = h1 * 16 + h2;
+		}
+		break;
+	    case 'u':
+		yyerror("\\u is not allowed in a bytes literal");
+		continue;
+	    case '\n':
+	    case EOF:
+		yyerror("Missing quote");
+		goto done;
+	    default:
+		if (c >= 0x80) {
+		    yyerror("Bytes literal may only contain ASCII "
+			    "characters; write other bytes as \\xHH");
+		    continue;
+		}
+		break;
+	    }
+	}
+	stream_add_char(token_stream, c);
+    }
+  done:
+    {
+	int len = stream_length(token_stream);
+
+	yylval.string = alloc_bytes(reset_stream(token_stream), len);
+    }
+    return tBYTES;
+}
+
 static int
 follow(int expect, int ifyes, int ifno)     /* look ahead for >=, etc. */
 {
@@ -1091,6 +1179,15 @@ start_over:
 	return type;
     }
     
+    if (c == 'b') {
+	/* b"..." is a bytes literal */
+	int c2 = lex_getc();
+
+	if (c2 == '"')
+	    return lex_bytes_literal();
+	lex_ungetc(c2);
+    }
+
     if (isalpha(c) || c == '_') {
 	char	       *buf;
 	Keyword	       *k;
@@ -1324,6 +1421,7 @@ parse_program(DB_Version version, Parser_Client c, void *data)
     dollars_ok = 0; /* true when the special symbols `^' and `$' are valid */
     loop_stack = 0;
     language_version = version;
+    bytes_name_seen = 0;
 
     begin_code_allocation();
     yyparse();

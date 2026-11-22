@@ -220,6 +220,7 @@ extern Except_Arm *alloc_except(int, Arg_List *, Stmt *);
 extern Scatter *alloc_scatter(enum Scatter_Kind, int, Expr *);
 extern char *alloc_string(const char *);
 extern char *alloc_string(const char *, int length);
+extern char *alloc_bytes(const char *buffer, int length);
 extern double *alloc_float(double);
 
 extern void dealloc_node(void *);

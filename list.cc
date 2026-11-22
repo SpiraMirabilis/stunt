@@ -377,6 +377,9 @@ stream_add_tostr(Stream * s, Var v)
     case TYPE_MAP:
 	stream_add_string(s, "[map]");
 	break;
+    case TYPE_BYTES:
+	stream_add_string(s, "[bytes]");
+	break;
     case TYPE_LIST:
 	stream_add_string(s, "{list}");
 	break;
@@ -478,6 +481,49 @@ unparse_string(Stream * s, StrView str, int escape_controls)
     stream_add_char(s, '"');
 }
 
+/* The literal form of a bytes value: b"...", with every byte outside
+ * printable ASCII written as an escape. */
+static void
+unparse_bytes(Stream * s, Str b)
+{
+    const unsigned char *p = (const unsigned char *) b.data();
+    int i, len = b.bytes();
+
+    /* a dump with a bytes literal in verb code needs the newer format */
+    unparse_new_escapes++;
+    stream_add_string(s, "b\"");
+    for (i = 0; i < len; i++) {
+	unsigned char c = p[i];
+
+	switch (c) {
+	case '"':
+	case '\\':
+	    stream_add_char(s, '\\');
+	    stream_add_char(s, c);
+	    break;
+	case '\n':
+	    stream_add_string(s, "\\n");
+	    break;
+	case '\r':
+	    stream_add_string(s, "\\r");
+	    break;
+	case '\t':
+	    stream_add_string(s, "\\t");
+	    break;
+	default:
+	    if (c >= 0x20 && c < 0x7F)
+		stream_add_char(s, c);
+	    else {
+		stream_add_string(s, "\\x");
+		stream_add_char(s, "0123456789ABCDEF"[c >> 4]);
+		stream_add_char(s, "0123456789ABCDEF"[c & 0xF]);
+	    }
+	    break;
+	}
+    }
+    stream_add_char(s, '"');
+}
+
 void
 unparse_value(Stream * s, Var v, int escape_controls)
 {
@@ -496,6 +542,9 @@ unparse_value(Stream * s, Var v, int escape_controls)
 	break;
     case TYPE_STR:
 	unparse_string(s, v.v.str, escape_controls);
+	break;
+    case TYPE_BYTES:
+	unparse_bytes(s, v.v.str);
 	break;
     case TYPE_LIST:
 	{
@@ -570,7 +619,7 @@ strrangeset(Var base, int from, int to, Var value)
     Var ans;
     char *s;
 
-    ans.type = TYPE_STR;
+    ans.type = base.type;	/* a string or a bytes value */
     s = str_alloc(left + middle + right);
     memcpy(s, bs.data(), left);
     memcpy(s + left, vs.data(), middle);
@@ -582,12 +631,23 @@ strrangeset(Var base, int from, int to, Var value)
 }
 
 Var
+bytes_set(Var base, int i, int value)
+{
+    /* base is free'd */
+    Var ans = bytes_new(base.v.str.data(), base.v.str.bytes());
+
+    ((char *) ans.v.str.data())[i - 1] = (char) value;
+    free_var(base);
+    return ans;
+}
+
+Var
 substr(Var str, int lower, int upper)
 {
     /* `lower' and `upper' count characters */
     Var r;
 
-    r.type = TYPE_STR;
+    r.type = str.type;		/* a string or a bytes value */
     if (lower > upper)
 	r.v.str = str_dup("");
     else {
@@ -607,6 +667,10 @@ strget(Var str, int i)
 {
     Var r;
     char *s;
+
+    if (str.type == TYPE_BYTES)	/* an element of a bytes value is an integer */
+	return Var::new_int((unsigned char) str.v.str.data()[i - 1]);
+
     int from = str_offset(str.v.str, i - 1);
     int n = utf8_char_bytes(str.v.str.data()[from]);
 
@@ -647,6 +711,7 @@ bf_length(Var arglist, Byte next, void *vdata, Objid progr)
 	r.v.num = maplength(arglist.v.list[1]);
 	break;
     case TYPE_STR:
+    case TYPE_BYTES:
 	r.type = TYPE_INT;
 	r.v.num = arglist.v.list[1].v.str.chars();
 	break;
@@ -1359,6 +1424,127 @@ bf_decode_binary(Var arglist, Byte next, void *vdata, Objid progr)
     }
 }
 
+/* The encoding named by an optional argument; -1 if the name is unknown. */
+static int
+encoding_arg(Var arglist, int n)
+{
+    if (arglist.v.list[0].v.num < n)
+	return ENC_UTF8;
+    return text_encoding_by_name(arglist.v.list[n].v.str.data(),
+				 arglist.v.list[n].v.str.bytes());
+}
+
+static package
+bf_encode(Var arglist, Byte next, void *vdata, Objid progr)
+{				/* (string [, encoding]) => bytes */
+    Str s = arglist.v.list[1].v.str;
+    int enc = encoding_arg(arglist, 2);
+    Var r;
+
+    if (enc < 0) {
+	free_var(arglist);
+	return make_raise_pack(E_INVARG, "Unknown encoding", zero);
+    }
+    if (enc == ENC_UTF8 || s.is_ascii())
+	r = bytes_new(s.data(), s.bytes());
+    else {
+	/* every character must exist in the encoding */
+	const unsigned limit = enc == ENC_LATIN1 ? 0x100 : 0x80;
+	std::string out;
+	int i = 0, len = s.bytes();
+
+	out.reserve(s.chars());
+	while (i < len) {
+	    int n;
+	    unsigned cp = utf8_decode(s.data() + i, &n);
+
+	    if (cp >= limit) {
+		free_var(arglist);
+		return make_raise_pack(E_INVARG,
+				       "Character not in the encoding",
+				       Var::new_int(cp));
+	    }
+	    out.push_back((char) cp);
+	    i += n;
+	}
+	r = bytes_new(out.data(), out.size());
+    }
+    free_var(arglist);
+    return make_var_pack(r);
+}
+
+static package
+bf_decode(Var arglist, Byte next, void *vdata, Objid progr)
+{				/* (bytes [, encoding]) => string */
+    Str b = arglist.v.list[1].v.str;
+    int enc = encoding_arg(arglist, 2);
+    int len = b.bytes(), chars;
+    Var r;
+
+    if (enc < 0) {
+	free_var(arglist);
+	return make_raise_pack(E_INVARG, "Unknown encoding", zero);
+    }
+    r.type = TYPE_STR;
+    if (enc == ENC_LATIN1) {
+	std::string out = utf8_from_latin1(b.data(), len);
+
+	if ((int) out.size() > server_int_option_cached(SVO_MAX_STRING_CONCAT)) {
+	    free_var(arglist);
+	    return make_space_pack();
+	}
+	r.v.str = str_new(out.data(), out.size());
+    } else if (!utf8_validate(b.data(), len, &chars)
+	       || (enc == ENC_ASCII && chars != len)) {
+	free_var(arglist);
+	return make_raise_pack(E_INVARG, "Bytes are not valid in the encoding",
+			       zero);
+    } else {
+	char *buf = str_alloc(len);
+
+	memcpy(buf, b.data(), len);
+	r.v.str = str_seal_valid(buf, chars);
+    }
+    free_var(arglist);
+    return make_var_pack(r);
+}
+
+static package
+bf_binary_to_bytes(Var arglist, Byte next, void *vdata, Objid progr)
+{				/* ("~XX...") => bytes */
+    int len;
+    const char *raw = binary_to_raw_bytes(arglist.v.list[1], &len);
+    Var r;
+
+    if (!raw) {
+	package p = make_raise_pack(E_INVARG, "Invalid binary string",
+				    var_ref(arglist.v.list[1]));
+
+	free_var(arglist);
+	return p;
+    }
+    r = bytes_new(raw, len);
+    free_var(arglist);
+    return make_var_pack(r);
+}
+
+static package
+bf_bytes_to_binary(Var arglist, Byte next, void *vdata, Objid progr)
+{				/* (bytes) => "~XX..." */
+    Str b = arglist.v.list[1].v.str;
+    Var r;
+
+    /* each byte becomes at most three characters */
+    if (b.bytes() > server_int_option_cached(SVO_MAX_STRING_CONCAT) / 3) {
+	free_var(arglist);
+	return make_space_pack();
+    }
+    r.type = TYPE_STR;
+    r.v.str = str_dup(raw_bytes_to_binary(b.data(), b.bytes()));
+    free_var(arglist);
+    return make_var_pack(r);
+}
+
 static int
 encode_binary(Stream * s, Var v)
 {
@@ -1371,6 +1557,7 @@ encode_binary(Stream * s, Var v)
 	stream_add_char(s, (char) v.v.num);
 	break;
     case TYPE_STR:
+    case TYPE_BYTES:
 	stream_add_str(s, v.v.str);
 	break;
     case TYPE_LIST:
@@ -1423,6 +1610,10 @@ register_list(void)
     register_function("decode_binary", 1, 2, bf_decode_binary,
 		      TYPE_STR, TYPE_ANY);
     register_function("encode_binary", 0, -1, bf_encode_binary);
+    register_function("encode", 1, 2, bf_encode, TYPE_STR, TYPE_STR);
+    register_function("decode", 1, 2, bf_decode, TYPE_BYTES, TYPE_STR);
+    register_function("binary_to_bytes", 1, 1, bf_binary_to_bytes, TYPE_STR);
+    register_function("bytes_to_binary", 1, 1, bf_bytes_to_binary, TYPE_BYTES);
     /* list */
     register_function("length", 1, 1, bf_length, TYPE_ANY);
     register_function("setadd", 2, 2, bf_setadd, TYPE_LIST, TYPE_ANY);

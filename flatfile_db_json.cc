@@ -51,6 +51,8 @@
  * Values (V): integers are JSON integers, strings are JSON strings (or
  * {"bytes":"<base64>"} if not valid UTF-8), lists are JSON arrays, and
  * everything else is tagged: {"obj":N}, {"err":"E_PERM"}, {"float":1.5},
+ * {"b64":"<base64>"} (a value of the bytes type; "bytes" above is a
+ * string from a database that predates Unicode strings),
  * {"map":[[k,v],...]}, {"anon":N}, {"clear":true}, {"none":true},
  * {"catch":N}, {"finally":N}.  Anonymous object ids are local to the dump
  * and are assigned in the same order as by the text format.
@@ -239,7 +241,7 @@ valid_utf8(const unsigned char *s, size_t len)
 static const char b64_alphabet[] =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-static std::string
+std::string
 b64_encode(const unsigned char *s, size_t len)
 {
     std::string out;
@@ -266,7 +268,7 @@ b64_encode(const unsigned char *s, size_t len)
 }
 
 /* Returns false if IN is not valid (padded) base64. */
-static bool
+bool
 b64_decode(const std::string& in, std::string& out)
 {
     unsigned long v = 0;
@@ -363,6 +365,17 @@ gen_value(JsonWriter& g, Var v, const FlatFileDatabase::AnonResolver& anon)
 	break;
     case TYPE_STR:
 	gen_moo_string(g, v.v.str);
+	break;
+    case TYPE_BYTES:
+	{
+	    std::string b64 = b64_encode((const unsigned char *) v.v.str.data(),
+					 v.v.str.bytes());
+
+	    g.begin_object();
+	    gen_key(g, "b64");
+	    g.string(b64.data(), b64.size());
+	    g.end_object();
+	}
 	break;
     case TYPE_OBJ:
 	gen_tagged_int(g, "obj", v.v.obj);
@@ -1111,6 +1124,12 @@ FlatFileDatabase::json_value(const JNode& n)
 		r.type = TYPE_STR;
 		r.v.str = interned(as_moo_string(n));
 		return r;
+	    } else if (tag == "b64") {
+		std::string raw;
+
+		if (v.kind != JNode::STR || !b64_decode(v.text, raw))
+		    throw json_load_error("invalid base64 in \"b64\"");
+		return bytes_new(raw.data(), raw.size());
 	    }
 	}
 	throw json_load_error("unrecognized tagged value");

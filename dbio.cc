@@ -243,6 +243,19 @@ DbReader::read_var()
 	r.v.str = read_string_intern();
 	r.type = TYPE_STR;
 	break;
+    case _TYPE_BYTES:
+	{
+	    /* one line of base64 */
+	    StrView line = read_string();
+	    std::string raw;
+
+	    if (!b64_decode(std::string(line.p, line.len), raw)) {
+		errlog("READ_VAR: Invalid base64 in a bytes value\n");
+		raw.clear();
+	    }
+	    r = bytes_new(raw.data(), raw.size());
+	}
+	break;
     case TYPE_OBJ:
     case TYPE_ERR:
     case TYPE_INT:
@@ -454,6 +467,16 @@ DbWriter::write_var(Var v)
 	break;
     case TYPE_STR:
 	write_string(v.v.str);
+	break;
+    case TYPE_BYTES:
+	{
+	    /* servers before DBV_Unicode do not know this type */
+	    std::string b64 = b64_encode((const unsigned char *) v.v.str.data(),
+					 v.v.str.bytes());
+
+	    _needs_unicode = true;
+	    write_string(StrView(b64.data(), b64.size()));
+	}
 	break;
     case TYPE_OBJ:
     case TYPE_ERR:

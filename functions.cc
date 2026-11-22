@@ -245,6 +245,8 @@ call_bi_func(unsigned n, Var arglist, Byte func_pc,
 	    if (!(proto == TYPE_ANY
 		  || (proto == TYPE_NUMERIC && (arg == TYPE_INT
 						|| arg == TYPE_FLOAT))
+		  || (proto == TYPE_BINARY && (arg == TYPE_STR
+					       || arg == TYPE_BYTES))
 		  || proto == arg)) {
 		free_var(arglist);
 		return make_error_pack(E_TYPE);

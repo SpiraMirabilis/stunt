@@ -28,6 +28,7 @@
 #define DBIO_h 1
 
 #include <stdexcept>
+#include <string>
 
 #include "my-stdio.h"
 
@@ -49,6 +50,11 @@ public:
 				 * (e.g., running out of disk space for the
 				 * dump).
 				 */
+
+/* Base64 with padding (in flatfile_db_json.cc).  The decoder returns
+ * false if its input is not valid. */
+extern std::string b64_encode(const unsigned char *s, size_t len);
+extern bool b64_decode(const std::string& in, std::string& out);
 
 class DbReader
 {

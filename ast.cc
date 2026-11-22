@@ -117,6 +117,18 @@ alloc_string(const char *buffer, int length)
     return string;
 }
 
+/* The buffer of a bytes literal: any bytes, sealed as they are. */
+char *
+alloc_bytes(const char *buffer, int length)
+{
+    char *string = (char *)allocate(length + 1, M_STRING);
+
+    memcpy(string, buffer, length);
+    string[length] = '\0';
+    str_seal_valid(string, length);
+    return string;
+}
+
 char *
 alloc_string(const char *buffer)
 {

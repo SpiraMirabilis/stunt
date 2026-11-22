@@ -40,6 +40,7 @@ extern int listforeach(Var list, listfunc func, void *data);
 
 extern Var strrangeset(Var list, int from, int to, Var value);
 extern Var substr(Var str, int lower, int upper);
+extern Var bytes_set(Var base, int i, int value);
 extern Var strget(Var str, int i);
 
 extern Str value2str(Var);

@@ -405,7 +405,7 @@ bf_exec(Var arglist, Byte next, void *vdata, Objid progr)
     in = NULL;
     len = 0;
     if (listlength(arglist) > 1) {
-	if ((in = binary_to_raw_bytes(arglist.v.list[2].v.str, &len)) == NULL) {
+	if ((in = binary_to_raw_bytes(arglist.v.list[2], &len)) == NULL) {
 	    pack = make_error_pack(E_INVARG);
 	    goto free_cmd;
 	}
@@ -541,5 +541,5 @@ register_exec(void)
     sigaddset(&block_sigchld, SIGCHLD);
 
     register_task_queue(exec_waiter_enumerator);
-    register_function("exec", 1, 2, bf_exec, TYPE_LIST, TYPE_STR);
+    register_function("exec", 1, 2, bf_exec, TYPE_LIST, TYPE_BINARY);
 }

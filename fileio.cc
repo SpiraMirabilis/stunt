@@ -732,7 +732,11 @@ bf_file_writeline(Var arglist, Byte next, void *vdata, Objid progr)
 	 r = make_raise_pack(E_INVARG, "File is open read-only", var_ref(fhandle));
   else {
 	 type = file_handle_type(fhandle);
-	 if((rawbuffer = (type->out_filter)(buffer, &len)) == NULL)
+	 if (arglist.v.list[2].type == TYPE_BYTES && type != file_type_binary)
+		r = make_raise_pack(E_INVARG, "Bytes written to a text file", var_ref(fhandle));
+	 else if((rawbuffer = (arglist.v.list[2].type == TYPE_BYTES
+			       ? binary_to_raw_bytes(arglist.v.list[2], &len)
+			       : (type->out_filter)(buffer, &len))) == NULL)
 		r = make_raise_pack(E_INVARG, "Invalid binary string", var_ref(fhandle));
 	 else if((len && fwrite(rawbuffer, sizeof(char), len, f) != (size_t) len)
 			|| (fputc('\n', f) != '\n'))
@@ -882,7 +886,11 @@ bf_file_write(Var arglist, Byte next, void *vdata, Objid progr)
 	 r = make_raise_pack(E_INVARG, "File is open read-only", var_ref(fhandle));
   else {
 	 type = file_handle_type(fhandle);
-	 if((rawbuffer = (type->out_filter)(buffer, &len)) == NULL)
+	 if (arglist.v.list[2].type == TYPE_BYTES && type != file_type_binary)
+		r = make_raise_pack(E_INVARG, "Bytes written to a text file", var_ref(fhandle));
+	 else if((rawbuffer = (arglist.v.list[2].type == TYPE_BYTES
+			       ? binary_to_raw_bytes(arglist.v.list[2], &len)
+			       : (type->out_filter)(buffer, &len))) == NULL)
 		r = make_raise_pack(E_INVARG, "Invalid binary string", var_ref(fhandle));
 	 else if(!(written = fwrite(rawbuffer, sizeof(char), len, f)))
 		r = file_raise_errno(file_handle_name(fhandle));
@@ -1501,10 +1509,10 @@ register_fileio(void)
 
   register_function("file_readline", 1, 1, bf_file_readline, TYPE_INT);
   register_function("file_readlines", 3, 3, bf_file_readlines, TYPE_INT, TYPE_INT, TYPE_INT);
-  register_function("file_writeline", 2, 2, bf_file_writeline, TYPE_INT, TYPE_STR);
+  register_function("file_writeline", 2, 2, bf_file_writeline, TYPE_INT, TYPE_BINARY);
 
   register_function("file_read", 2, 2, bf_file_read, TYPE_INT, TYPE_INT);
-  register_function("file_write", 2, 2, bf_file_write, TYPE_INT, TYPE_STR);
+  register_function("file_write", 2, 2, bf_file_write, TYPE_INT, TYPE_BINARY);
   register_function("file_flush", 1, 1, bf_file_flush, TYPE_INT);
 
 

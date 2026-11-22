@@ -26,6 +26,11 @@
 
 typedef void (*Unparser_Receiver) (void *, const char *);
 
+/* Does the program's source use anything that only DBV_Unicode can
+ * express (new string escapes, a bytes literal, the BYTES variable)? */
+extern int program_needs_unicode(Program *, int f_index);
+extern int program_uses_bytes_slot(Program *);
+
 extern void unparse_program(Program *, Unparser_Receiver, void *,
 			    int fully_parenthesize,
 			    int indent_lines, int f_index);

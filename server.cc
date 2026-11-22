@@ -2097,11 +2097,17 @@ bf_notify(Var arglist, Byte next, void *vdata, Objid progr)
 	free_var(arglist);
 	return make_error_pack(E_PERM);
     }
+    if (arglist.v.list[2].type == TYPE_BYTES
+	&& !(h && !h->disconnect_me && h->binary)) {
+	/* bytes can only go to a binary connection */
+	free_var(arglist);
+	return make_error_pack(E_INVARG);
+    }
     r.type = TYPE_INT;
     if (h && !h->disconnect_me) {
 	if (h->binary) {
 	    int length;
-	    const char *bytes = binary_to_raw_bytes(line, &length);
+	    const char *bytes = binary_to_raw_bytes(arglist.v.list[2], &length);
 
 	    if (!bytes) {
 		free_var(arglist);
@@ -2328,7 +2334,7 @@ register_server(void)
 		      TYPE_OBJ);
     register_function("idle_seconds", 1, 1, bf_idle_seconds, TYPE_OBJ);
     register_function("connection_name", 1, 1, bf_connection_name, TYPE_OBJ);
-    register_function("notify", 2, 3, bf_notify, TYPE_OBJ, TYPE_STR, TYPE_ANY);
+    register_function("notify", 2, 3, bf_notify, TYPE_OBJ, TYPE_BINARY, TYPE_ANY);
     register_function("boot_player", 1, 1, bf_boot_player, TYPE_OBJ);
     register_function("set_connection_option", 3, 3, bf_set_connection_option,
 		      TYPE_OBJ, TYPE_STR, TYPE_ANY);
