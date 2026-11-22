@@ -21,6 +21,8 @@
 #include "program.h"
 #include "server.h"
 #include "storage.h"
+#include <stdlib.h>
+
 #include "structures.h"
 #include "utils.h"
 
@@ -34,6 +36,10 @@ new_program(void)
     p->cached_lineno = 1;
     p->cached_lineno_pc = 0;
     p->cached_lineno_vec = MAIN_VECTOR;
+    p->has_source = false;
+    p->source = Str();
+    p->num_lines = 0;
+    p->line_map = 0;
     return p;
 }
 
@@ -78,6 +84,20 @@ unloadable_program(void)
     return p;
 }
 
+/* MOO_KEEP_SOURCE=1 turns keeping the source on, 0 off. */
+bool
+keep_verb_source(void)
+{
+    static int keep = -1;
+
+    if (keep < 0) {
+	const char *e = getenv("MOO_KEEP_SOURCE");
+
+	keep = e && *e ? atoi(e) != 0 : 0;
+    }
+    return keep;
+}
+
 Program *
 program_ref(Program * p)
 {
@@ -104,6 +124,10 @@ program_bytes(Program * p)
     count += sizeof(const char *) * p->num_var_names;
     for (i = 0; i < p->num_var_names; i++)
 	count += p->var_names[i].bytes() + 1;
+
+    if (p->has_source)
+	count += p->source.bytes() + 1;
+    count += sizeof(unsigned) * p->num_lines;
 
     return count;
 }
@@ -132,6 +156,11 @@ free_program(Program * p)
 	myfree(p->var_names, M_NAMES);
 
 	myfree(p->main_vector.vector, M_BYTECODES);
+
+	if (p->has_source)
+	    free_str(p->source);
+	if (p->line_map)
+	    myfree(p->line_map, M_PROGRAM);
 
 	myfree(p, M_PROGRAM);
     }

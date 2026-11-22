@@ -31,4 +31,11 @@ typedef struct {
 extern Program *parse_program(DB_Version, Parser_Client, void *);
 extern Program *parse_list_as_program(Var code, Var * errors);
 
+/* The same two, for text that someone wrote: the program keeps the text
+ * (every character the parser was given) as its source, and its line
+ * numbers are lines of that text.
+ */
+extern Program *parse_program_with_source(DB_Version, Parser_Client, void *);
+extern Program *parse_list_as_source(Var code, Var * errors);
+
 #endif

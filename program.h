@@ -50,6 +50,21 @@ typedef struct {
     unsigned cached_lineno;
     unsigned cached_lineno_pc;
     int cached_lineno_vec;
+
+    /* The text this program was compiled from, exactly as it was
+     * written, if that was kept: lines that each end in a newline.  A
+     * program without it (`has_source' false) is listed by decompiling.
+     */
+    bool has_source;
+    Str source;
+
+    /* For a program with source: `line_map[n - 1]' is the line of the
+     * source that line N of the decompiled listing was written on.
+     * Null if the two could not be matched up; line numbers are then
+     * those of the decompiled listing.
+     */
+    unsigned num_lines;
+    unsigned *line_map;
 } Program;
 
 #define MAIN_VECTOR 	-1	/* As opposed to an index into fork_vectors */
@@ -60,5 +75,8 @@ extern Program *unloadable_program(void);
 extern Program *program_ref(Program *);
 extern int program_bytes(Program *);
 extern void free_program(Program *);
+
+/* True if verbs keep the text they are programmed with. */
+extern bool keep_verb_source(void);
 
 #endif				/* !Program_H */

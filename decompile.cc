@@ -1068,6 +1068,18 @@ find_line_number(Program * prog, int vector, unsigned pc)
     if (!hot_node && hot_position != DONE)
 	panic("Can't do job in FIND_LINE_NUMBER!");
 
+    if (prog->line_map) {
+	/* `lineno' is a line of the decompiled listing: give the line of
+	 * the source it was written on.  Past the last line (the end of
+	 * the program) it is the last one.
+	 */
+	unsigned n = lineno - prog->first_lineno;
+
+	if (n >= prog->num_lines)
+	    n = prog->num_lines - 1;
+	lineno = prog->line_map[n];
+    }
+
     prog->cached_lineno_vec = vector;
     prog->cached_lineno_pc = pc;
     prog->cached_lineno = lineno;

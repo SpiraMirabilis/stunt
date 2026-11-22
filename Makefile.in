@@ -275,7 +275,7 @@ tests:
 
 # Have to do this one manually, since make depend cannot hack yacc files.
 parser.o: my-ctype.h my-math.h my-stdlib.h my-string.h ast.h \
-		code_gen.h config.h functions.h keywords.h list.h \
+		code_gen.h config.h decompile.h functions.h keywords.h list.h \
 		log.h numbers.h opcode.h parser.h program.h storage.h \
 		streams.h structures.h sym_table.h utils.h version.h
 

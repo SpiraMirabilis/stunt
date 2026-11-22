@@ -450,8 +450,12 @@ lister(void *data, const char *line)
     *r = listappend(*r, v);
 }
 
+/* verb_code() and decompiled_verb_code(): the text a verb was programmed
+ * with if it was kept (unless DECOMPILE), and otherwise the listing made
+ * from its program.
+ */
 static package
-bf_verb_code(Var arglist, Byte next, void *vdata, Objid progr)
+verb_listing(Var arglist, Objid progr, bool decompile)
 {				/* (object, verb-desc [, fully-paren [, indent]]) */
     int nargs = arglist.v.list[0].v.num;
     Var obj = arglist.v.list[1];
@@ -478,12 +482,48 @@ bf_verb_code(Var arglist, Byte next, void *vdata, Objid progr)
     else if (!db->verb_allows(*h, progr, VF_READ))
 	return make_error_pack(E_PERM);
 
-    code = new_list(0);
     Program *prog = db->verb_program(*h);
-    unparse_program(prog, lister, &code, parens, indent, MAIN_VECTOR);
+
+    if (prog->has_source && !decompile) {
+	/* One element for each line, without its newline. */
+	const char *p = prog->source.data();
+	const char *end = p + prog->source.bytes();
+	int n = 0, i = 1;
+
+	for (const char *q = p; q < end; q++)
+	    if (*q == '\n')
+		n++;
+	if (end > p && end[-1] != '\n')
+	    n++;
+	code = new_list(n);
+	while (p < end) {
+	    const char *nl = (const char *) memchr(p, '\n', end - p);
+	    const char *stop = nl ? nl : end;
+
+	    code.v.list[i].type = TYPE_STR;
+	    code.v.list[i].v.str = str_new(p, stop - p);
+	    i++;
+	    p = nl ? nl + 1 : end;
+	}
+    } else {
+	code = new_list(0);
+	unparse_program(prog, lister, &code, parens, indent, MAIN_VECTOR);
+    }
     free_program(prog);
 
     return make_var_pack(code);
+}
+
+static package
+bf_verb_code(Var arglist, Byte next, void *vdata, Objid progr)
+{
+    return verb_listing(arglist, progr, false);
+}
+
+static package
+bf_decompiled_verb_code(Var arglist, Byte next, void *vdata, Objid progr)
+{
+    return verb_listing(arglist, progr, true);
 }
 
 static package
@@ -519,7 +559,8 @@ bf_set_verb_code(Var arglist, Byte next, void *vdata, Objid progr)
 	free_var(arglist);
 	return make_error_pack(E_PERM);
     }
-    program = parse_list_as_program(code, &errors);
+    program = keep_verb_source() ? parse_list_as_source(code, &errors)
+				 : parse_list_as_program(code, &errors);
     if (program) {
 	if (task_timed_out)
 	    free_program(program);
@@ -648,7 +689,7 @@ register_verbs(void)
 		      TYPE_ANY, TYPE_ANY);
     register_function("verb_code", 2, 4, bf_verb_code,
 		      TYPE_ANY, TYPE_ANY, TYPE_ANY, TYPE_ANY);
-    register_function("decompiled_verb_code", 2, 4, bf_verb_code,
+    register_function("decompiled_verb_code", 2, 4, bf_decompiled_verb_code,
 		      TYPE_ANY, TYPE_ANY, TYPE_ANY, TYPE_ANY);
     register_function("set_verb_code", 3, 3, bf_set_verb_code,
 		      TYPE_ANY, TYPE_ANY, TYPE_LIST);

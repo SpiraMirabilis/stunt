@@ -29,6 +29,7 @@
 #include "ast.h"
 #include "code_gen.h"
 #include "config.h"
+#include "decompile.h"
 #include "functions.h"
 #include "keywords.h"
 #include "list.h"
@@ -882,13 +883,24 @@ warning(const char *s, const char *t)
 
 static int unget_buffer[5], unget_count;
 
+/* When a program's source is to be kept, every character the client
+ * hands over is collected here.
+ */
+static Stream  *source_stream = 0;
+static int      keeping_source = 0;
+
 static int
 lex_getc(void)
 {
     if (unget_count > 0)
 	return unget_buffer[--unget_count];
-    else
-	return (*(client.getch))(client_data);
+    else {
+	int c = (*(client.getch))(client_data);
+
+	if (keeping_source && c != EOF)
+	    stream_add_char(source_stream, c);
+	return c;
+    }
 }
 
 static void
@@ -1465,6 +1477,149 @@ check_loop_name(const char *name, enum loop_exit_kind kind)
 	error("Invalid loop name in `continue' statement: ", name);
 }
 
+/* The line of the source for each line of the decompiled listing: walk
+ * the tree the parser built (SRC, which has the lines) alongside the
+ * tree decompiled from the finished program (DEC), in the order in which
+ * the listing is printed and `find_line_number()' counts.  False if the
+ * two trees do not have the same shape.
+ */
+static int
+match_lines(Stmt *src, Stmt *dec, Stream *lines)
+{
+#define LINE(n) do { unsigned _n = (n); \
+		     stream_add_bytes(lines, (const char *) &_n, sizeof(_n)); \
+		} while (0)
+
+    for (; src && dec; src = src->next, dec = dec->next) {
+	if (src->kind != dec->kind)
+	    return 0;
+
+	switch (src->kind) {
+	case STMT_COND:
+	    {
+		Cond_Arm *a = src->s.cond.arms, *b = dec->s.cond.arms;
+
+		for (; a && b; a = a->next, b = b->next) {
+		    LINE(a->lineno);
+		    if (!match_lines(a->stmt, b->stmt, lines))
+			return 0;
+		}
+		if (a || b
+		    || !src->s.cond.otherwise != !dec->s.cond.otherwise)
+		    return 0;
+		if (src->s.cond.otherwise) {
+		    LINE(src->s.cond.else_lineno);
+		    if (!match_lines(src->s.cond.otherwise,
+				     dec->s.cond.otherwise, lines))
+			return 0;
+		}
+		LINE(src->end_lineno);
+	    }
+	    break;
+	case STMT_LIST:
+	    LINE(src->lineno);
+	    if (!match_lines(src->s.list.body, dec->s.list.body, lines))
+		return 0;
+	    LINE(src->end_lineno);
+	    break;
+	case STMT_RANGE:
+	    LINE(src->lineno);
+	    if (!match_lines(src->s.range.body, dec->s.range.body, lines))
+		return 0;
+	    LINE(src->end_lineno);
+	    break;
+	case STMT_WHILE:
+	    LINE(src->lineno);
+	    if (!match_lines(src->s.loop.body, dec->s.loop.body, lines))
+		return 0;
+	    LINE(src->end_lineno);
+	    break;
+	case STMT_FORK:
+	    LINE(src->lineno);
+	    if (!match_lines(src->s.fork.body, dec->s.fork.body, lines))
+		return 0;
+	    LINE(src->end_lineno);
+	    break;
+	case STMT_EXPR:
+	case STMT_RETURN:
+	case STMT_BREAK:
+	case STMT_CONTINUE:
+	    LINE(src->lineno);
+	    break;
+	case STMT_TRY_EXCEPT:
+	    {
+		Except_Arm *a = src->s._catch.excepts;
+		Except_Arm *b = dec->s._catch.excepts;
+
+		LINE(src->lineno);
+		if (!match_lines(src->s._catch.body, dec->s._catch.body,
+				 lines))
+		    return 0;
+		for (; a && b; a = a->next, b = b->next) {
+		    LINE(a->lineno);
+		    if (!match_lines(a->stmt, b->stmt, lines))
+			return 0;
+		}
+		if (a || b)
+		    return 0;
+		LINE(src->end_lineno);
+	    }
+	    break;
+	case STMT_TRY_FINALLY:
+	    LINE(src->lineno);
+	    if (!match_lines(src->s.finally.body, dec->s.finally.body, lines))
+		return 0;
+	    LINE(src->s.finally.handler_lineno);
+	    if (!match_lines(src->s.finally.handler, dec->s.finally.handler,
+			     lines))
+		return 0;
+	    LINE(src->end_lineno);
+	    break;
+	default:
+	    return 0;
+	}
+    }
+    return !src && !dec;
+#undef LINE
+}
+
+static void
+set_line_map(Program *prog, Stmt *src)
+{
+    Stream *lines = new_stream(256);
+    Stmt *dec = decompile_program(prog, MAIN_VECTOR);
+
+    if (match_lines(src, dec, lines) && stream_length(lines) > 0) {
+	int size = stream_length(lines);
+
+	prog->num_lines = size / sizeof(unsigned);
+	prog->line_map = (unsigned *) mymalloc(size, M_PROGRAM);
+	memcpy(prog->line_map, stream_contents(lines), size);
+    }
+    free_stmt(dec);
+    free_stream(lines);
+}
+
+Program *
+parse_program_with_source(DB_Version version, Parser_Client c, void *data)
+{
+    Program *prog;
+
+    if (source_stream == 0)
+	source_stream = new_stream(1024);
+    reset_stream(source_stream);
+    keeping_source = 1;
+    prog = parse_program(version, c, data);
+    keeping_source = 0;
+    if (prog) {
+	prog->source = str_new(stream_contents(source_stream),
+			       stream_length(source_stream));
+	prog->has_source = true;
+    }
+    reset_stream(source_stream);
+    return prog;
+}
+
 Program *
 parse_program(DB_Version version, Parser_Client c, void *data)
 {
@@ -1532,6 +1687,8 @@ parse_program(DB_Version version, Parser_Client c, void *data)
 	prog->var_names = local_names->names;
 
 	myfree(local_names, M_NAMES);
+	if (keeping_source)
+	    set_line_map(prog, prog_start);
 	free_stmt(prog_start);
 
 	return prog;
@@ -1594,6 +1751,23 @@ parse_list_as_program(Var code, Var *errors)
     state.cur_char = 0;
     state.errors = new_list(0);
     program = parse_program(current_db_version, list_parser_client, &state);
+    *errors = state.errors;
+
+    return program;
+}
+
+Program *
+parse_list_as_source(Var code, Var *errors)
+{
+    struct parser_state state;
+    Program            *program;
+
+    state.code = code;
+    state.cur_string = 1;
+    state.cur_char = 0;
+    state.errors = new_list(0);
+    program = parse_program_with_source(current_db_version,
+					list_parser_client, &state);
     *errors = state.errors;
 
     return program;

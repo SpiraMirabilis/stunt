@@ -1005,7 +1005,9 @@ emergency_mode()
 			code = listappend(code, str);
 		    }
 
-		    program = parse_list_as_program(code, &errors);
+		    program = keep_verb_source()
+			? parse_list_as_source(code, &errors)
+			: parse_list_as_program(code, &errors);
 		    if (program) {
 			db->set_verb_program(*h, program);
 			printf("Verb programmed.\n");
