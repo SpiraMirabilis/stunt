@@ -1,0 +1,125 @@
+Colours
+=======
+
+A colour is a value of its own type, like a number or a string:
+typeof() gives COLOR (14).  It stands for a colour of a terminal, and
+turns into the code that makes the terminal use it.
+
+Literals
+--------
+
+    $#FFFF00          a colour given by its red, green and blue parts,
+                      six hexadecimal digits
+    $#yellow          one of the sixteen colours a terminal has names for
+
+The names are black, red, green, yellow, blue, magenta, cyan and white,
+and bright_black to bright_white.  Case does not matter in names or
+digits; toliteral() writes digits in capitals and names in small
+letters.  There is no space between `$' and `#'.
+
+The sixteen named colours are the terminal's own ("system colours"):
+what $#yellow looks like is up to the terminal and its colour scheme.
+They are different values from any colour given by digits:
+
+    $#red == $#red            => 1
+    $#red == $#FF0000         => 0
+
+What a colour does
+------------------
+
+    tostr($#yellow)           => the code for yellow text
+    c:code([depth])           => the same
+    c:fg(text [, reset [, depth]])
+                              => the text in that colour
+    c:bg(text [, reset [, depth]])
+                              => the text on that colour
+
+The codes are the usual escape sequences:
+
+    system colour             ESC [ 30-37 m, ESC [ 90-97 m (bright)
+                              behind the text: 40-47, 100-107
+    other colour              ESC [ 38;2;R;G;B m
+                              behind the text: ESC [ 48;2;R;G;B m
+
+:fg() and :bg() return the code, the text, and then the code that
+gives the terminal's own colour back (ESC [ 39 m for the text, ESC [ 49 m
+behind it), so that the colour ends with the text and nothing else that
+was set is changed.  A false second argument leaves that out:
+
+    $#red:fg("warning")       => "\e[31mwarning\e[39m"
+    $#red:fg("warning", 0)    => "\e[31mwarning"
+    $#blue:bg($#yellow:fg("x"))
+                              => "\e[44m\e[33mx\e[39m\e[49m"
+
+tostr() of a colour is its code for text, so a colour can be put in a
+line as it is:
+
+    notify(player, tostr($#red, "warning"));
+
+Terminals with fewer colours.  A colour given by digits is sent exactly
+unless a depth is given: 256 for a terminal with the 256-colour palette,
+16 for one with only the system colours.  The code is then for the
+nearest colour the terminal has:
+
+    $#FF0000:code()           => "\e[38;2;255;0;0m"
+    $#FF0000:code(256)        => "\e[38;5;196m"
+    $#FF0000:code(16)         => "\e[91m"
+    $#FF0000:fg("x", 1, 256)  => "\e[38;5;196mx\e[39m"
+
+A depth of 0 (or 24) means every colour.  System colours are sent the
+same at every depth.  "Nearest" weighs red, green and blue as they
+count for brightness; for 256 colours it looks among colours 16 to 255
+(the colour cube and the greys), not among the system colours, which
+differ from terminal to terminal.
+
+These three verbs belong to every colour and cannot be replaced.  Any
+other verb called on a colour goes to the object in $color_proto, if
+there is one, as with the other types ($int_proto and so on).
+
+Making colours
+--------------
+
+    color("yellow")           => $#yellow
+    color("FF8800")           => $#FF8800    (also "#FF8800", "$#FF8800")
+    color(255, 136, 0)        => $#FF8800
+    color(n)                  the colour numbered N in the 256-colour
+                              palette: 0 to 15 are the system colours,
+                              the rest give the colour's digits
+                              (color(196) => $#FF0000)
+
+Anything else raises E_INVARG (E_TYPE for a value of the wrong type).
+
+What else works
+---------------
+
+Colours can be compared with == and !=, looked for with `in', kept in
+lists and properties, and used as keys of a map.  They have no order
+(< raises E_TYPE), no length and no arithmetic, and toint() refuses
+them.  A colour is false, like an object number or an error value.
+
+generate_json() writes a colour as a string, its name or its digits;
+in "embedded-types" mode it is marked, "FFFF00|color", and parse_json()
+in that mode gives the colour back.
+
+The name COLOR
+--------------
+
+COLOR is a built-in variable holding the type code, like STR and LIST.
+Code written before it existed may have a variable of that name,
+usually spelled `color'.  That still works: a built-in variable can be
+assigned, and the code keeps its own spelling.  The one difference is
+that such a variable holds 14 instead of being unset before it is first
+assigned.
+
+Stored databases
+----------------
+
+A colour value, a colour literal in a verb's code, or code that reads
+COLOR without assigning to it, makes a text dump format version 15 (see
+README.source), which earlier servers cannot read.  A database with
+none of these is written as before.
+
+    text      type code 14 and the value as a number: 0xRRGGBB, or
+              16777216 plus the number of the system colour (0 to 15)
+    JSONL     {"color":"FFFF00"} or {"color":"yellow"}
+    SQLite    type 14, the same number as an INTEGER

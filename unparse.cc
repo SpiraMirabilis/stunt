@@ -36,16 +36,31 @@
 
 static Program *prog;
 
-/* Uses of the built-in variable BYTES in the program being unparsed,
- * and how many of them assign to it; see unparse_program(). */
-static int bytes_refs, bytes_writes;
+/* Uses of the built-in variables BYTES and COLOR in the program being
+ * unparsed, and how many of them assign to the variable; see
+ * unparse_program(). */
+enum { NEW_BYTES, NEW_COLOR, NEW_SLOTS };
+static int slot_refs[NEW_SLOTS], slot_writes[NEW_SLOTS];
+
+/* Which of them variable ID of the program is, or -1. */
+static int
+new_slot(int id)
+{
+    if (prog->version >= DBV_Unicode && id == SLOT_BYTES)
+	return NEW_BYTES;
+    if (prog->version >= DBV_Source && id == SLOT_COLOR)
+	return NEW_COLOR;
+    return -1;
+}
 
 static void
 var_written(int id)
 {
-    if (prog->version >= DBV_Unicode && id == SLOT_BYTES) {
-	bytes_refs++;
-	bytes_writes++;
+    int n = new_slot(id);
+
+    if (n >= 0) {
+	slot_refs[n]++;
+	slot_writes[n]++;
     }
 }
 
@@ -728,8 +743,8 @@ unparse_expr(Stream * str, Expr * expr)
 	break;
 
     case EXPR_ID:
-	if (prog->version >= DBV_Unicode && expr->e.id == SLOT_BYTES)
-	    bytes_refs++;
+	if (new_slot(expr->e.id) >= 0)
+	    slot_refs[new_slot(expr->e.id)]++;
 	stream_add_str(str, prog->var_names[expr->e.id]);
 	break;
 
@@ -842,15 +857,19 @@ unparse_program(Program * p, Unparser_Receiver r, void *data,
     prog = p;
     receiver = r;
     receiver_data = data;
-    bytes_refs = bytes_writes = 0;
+    for (int n = 0; n < NEW_SLOTS; n++)
+	slot_refs[n] = slot_writes[n] = 0;
     list_prg(stmt, fully_parenthesize, indent_lines);
-    /* The built-in variable BYTES exists only since DBV_Unicode.  A
-     * program that uses its value without ever assigning to it means
-     * the type code and must be reloaded as that version.  One that
-     * assigns to it has a variable of its own with that name (code
-     * written before BYTES existed), which any version gives it. */
-    if (bytes_refs > 0 && bytes_writes == 0)
+    /* The built-in variable BYTES exists only since DBV_Unicode, and
+     * COLOR since DBV_Source.  A program that uses the value of one
+     * without ever assigning to it means the type code and must be
+     * reloaded as that version.  One that assigns to it has a variable
+     * of its own with that name (code written before the built-in one
+     * existed), which any version gives it. */
+    if (slot_refs[NEW_BYTES] > 0 && slot_writes[NEW_BYTES] == 0)
 	unparse_new_escapes++;
+    if (slot_refs[NEW_COLOR] > 0 && slot_writes[NEW_COLOR] == 0)
+	unparse_new_colors++;
     free_stmt(stmt);
 }
 
@@ -868,13 +887,28 @@ program_needs_unicode(Program * p, int f_index)
     return unparse_new_escapes != before;
 }
 
-int
-program_uses_bytes_slot(Program * p)
+DB_Version
+program_needed_version(Program * p, int f_index)
 {
-    if (p->version < DBV_Unicode)
+    int escapes = unparse_new_escapes, colors = unparse_new_colors;
+
+    unparse_program(p, discard_line, 0, 1, 0, f_index);
+    return unparse_new_colors != colors ? DBV_Source
+	 : unparse_new_escapes != escapes ? DBV_Unicode
+	 : DBV_Anon;
+}
+
+int
+program_uses_slot(Program * p, int slot)
+{
+    int n;
+
+    prog = p;
+    n = new_slot(slot);
+    if (n < 0)
 	return 0;
     unparse_program(p, discard_line, 0, 1, 0, MAIN_VECTOR);
-    return bytes_refs > 0;
+    return slot_refs[n] > 0;
 }
 
 static void

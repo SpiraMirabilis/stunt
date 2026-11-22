@@ -23,6 +23,7 @@
 
 #include "bf_register.h"
 #include "collection.h"
+#include "color.h"
 #include "config.h"
 #include "functions.h"
 #include "list.h"
@@ -380,6 +381,10 @@ stream_add_tostr(Stream * s, Var v)
     case TYPE_BYTES:
 	stream_add_string(s, "[bytes]");
 	break;
+    case TYPE_COLOR:
+	/* what makes a terminal write in the colour */
+	color_add_code(s, v.v.color, false, 0);
+	break;
     case TYPE_LIST:
 	stream_add_string(s, "{list}");
 	break;
@@ -430,6 +435,7 @@ print_map_to_stream(Var key, Var value, void *data, int first)
 }
 
 int unparse_new_escapes = 0;
+int unparse_new_colors = 0;
 
 /* A string as a MOO literal.  A newline, carriage return or NUL is
  * always written as an escape (and counted in `unparse_new_escapes',
@@ -545,6 +551,10 @@ unparse_value(Stream * s, Var v, int escape_controls)
 	break;
     case TYPE_BYTES:
 	unparse_bytes(s, v.v.str);
+	break;
+    case TYPE_COLOR:
+	color_add_literal(s, v.v.color);
+	unparse_new_colors++;
 	break;
     case TYPE_LIST:
 	{

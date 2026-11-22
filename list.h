@@ -49,6 +49,11 @@ extern void unparse_value(Stream *, Var, int escape_controls = 0);
 /* Counts the escapes written that servers before DBV_Unicode do not read. */
 extern int unparse_new_escapes;
 
+/* Counts the colour literals written, which servers before DBV_Source do
+ * not read.
+ */
+extern int unparse_new_colors;
+
 /*
  * Returns the length of the given list `l'.  Does *not* check to
  * ensure `l' is, in fact, a list.

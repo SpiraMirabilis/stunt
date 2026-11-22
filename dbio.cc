@@ -263,6 +263,7 @@ DbReader::read_var()
     case TYPE_INT:
     case TYPE_CATCH:
     case TYPE_FINALLY:
+    case TYPE_COLOR:
 	r.v.num = read_num();
 	break;
     case _TYPE_FLOAT:
@@ -549,6 +550,11 @@ DbWriter::write_var(Var v)
     case TYPE_INT:
     case TYPE_CATCH:
     case TYPE_FINALLY:
+	write_num(v.v.num);
+	break;
+    case TYPE_COLOR:
+	/* servers before DBV_Source do not know this type */
+	set_needs_source();
 	write_num(v.v.num);
 	break;
     case TYPE_FLOAT:

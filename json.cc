@@ -34,6 +34,7 @@
 #include "my-string.h"
 #include "my-stdlib.h"
 
+#include "color.h"
 #include "dbio.h"
 #include "functions.h"
 #include "json.h"
@@ -111,10 +112,14 @@ valid_type(const char **val, size_t *len)
 {
     /* format: "...|<TYPE>"
        where <TYPE> is a MOO type string: "obj", "int", "float", "err",
-       "str", "bytes" (the value in base64) */
+       "str", "bytes" (the value in base64), "color" (its name or
+       six hexadecimal digits) */
     if (*len > 5 && !strncmp(*val + *len - 6, "|bytes", 6)) {
 	*len = *len - 6;
 	return TYPE_BYTES;
+    } else if (*len > 5 && !strncmp(*val + *len - 6, "|color", 6)) {
+	*len = *len - 6;
+	return TYPE_COLOR;
     } else if (*len > 3 && !strncmp(*val + *len - 4, "|obj", 4)) {
 	*len = *len - 4;
 	return TYPE_OBJ;
@@ -160,6 +165,9 @@ append_type(const char *str, var_type type)
 	break;
     case TYPE_BYTES:
 	stream_add_string(stream, "|bytes");
+	break;
+    case TYPE_COLOR:
+	stream_add_string(stream, "|color");
 	break;
     default:
 	panic("Unsupported type in append_type()");
@@ -263,6 +271,20 @@ json_handle_string(void *ctx, const unsigned char *stringVal, unsigned int strin
 		v.v.str = str_new(val, len);
 		break;
 	    }
+	case TYPE_COLOR:
+	    {
+		uint32_t c;
+
+		if (color_parse(val, len, &c)) {
+		    v.type = TYPE_COLOR;
+		    v.v.color = c;
+		} else {
+		    /* not a colour: it is just a string that ends so */
+		    v.type = TYPE_STR;
+		    v.v.str = str_new((const char *) stringVal, stringLen);
+		}
+		break;
+	    }
 	case TYPE_BYTES:
 	    {
 		std::string raw;
@@ -354,6 +376,25 @@ generate_bytes(yajl_gen g, Var v, struct generate_context *gctx)
     return yajl_gen_string(g, (const unsigned char *) b64.data(), b64.size());
 }
 
+/* A colour is a string, its name or its digits: marked in the mode that
+ * keeps types, like a bytes value.
+ */
+static yajl_gen_status
+generate_color(yajl_gen g, Var v, struct generate_context *gctx)
+{
+    static Stream *s = NULL;
+
+    if (!s)
+	s = new_stream(16);
+    color_add_name(s, v.v.color);
+    if (MODE_EMBEDDED_TYPES == gctx->mode)
+	stream_add_string(s, "|color");
+
+    size_t len = stream_length(s);
+
+    return yajl_gen_string(g, (const unsigned char *) reset_stream(s), len);
+}
+
 static yajl_gen_status
 generate_key(yajl_gen g, Var v, void *ctx)
 {
@@ -385,6 +426,8 @@ generate_key(yajl_gen g, Var v, void *ctx)
 	}
     case TYPE_BYTES:
 	return generate_bytes(g, v, gctx);
+    case TYPE_COLOR:
+	return generate_color(g, v, gctx);
     default:
 	/* a key of a type that JSON has nothing for */
 	break;
@@ -486,6 +529,8 @@ generate(yajl_gen g, Var v, void *ctx)
 	}
     case TYPE_BYTES:
 	return generate_bytes(g, v, gctx);
+    case TYPE_COLOR:
+	return generate_color(g, v, gctx);
     default:
 	/* a value of a type that JSON has nothing for */
 	break;

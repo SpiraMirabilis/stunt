@@ -68,6 +68,9 @@ first_user_slot(DB_Version version)
     if (version >= DBV_Unicode)
         count += 1;
 
+    if (version >= DBV_Source)
+        count += 1;
+
     return count;
 }
 
@@ -111,6 +114,9 @@ new_builtin_names(DB_Version version)
         }
         if (version >= DBV_Unicode) {
             bi->names[SLOT_BYTES] = str_dup("BYTES");
+        }
+        if (version >= DBV_Source) {
+            bi->names[SLOT_COLOR] = str_dup("COLOR");
         }
     }
     return copy_names(builtins[version]);

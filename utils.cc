@@ -587,6 +587,9 @@ compare(Var lhs, Var rhs, int case_matters)
 	    return lhs.v.obj - rhs.v.obj;
 	case TYPE_ERR:
 	    return lhs.v.err - rhs.v.err;
+	case TYPE_COLOR:
+	    /* (an order for map keys; `<' does not compare colours) */
+	    return (int) lhs.v.color - (int) rhs.v.color;
 	case TYPE_STR:
 	    if (lhs.v.str.same(rhs.v.str))
 		return 0;
@@ -630,6 +633,8 @@ equality(Var lhs, Var rhs, int case_matters)
 	    return lhs.v.obj == rhs.v.obj;
 	case TYPE_ERR:
 	    return lhs.v.err == rhs.v.err;
+	case TYPE_COLOR:
+	    return lhs.v.color == rhs.v.color;
 	case TYPE_STR:
 	    if (lhs.v.str.same(rhs.v.str))
 		return 1;

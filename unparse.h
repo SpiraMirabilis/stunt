@@ -29,7 +29,16 @@ typedef void (*Unparser_Receiver) (void *, const char *);
 /* Does the program's source use anything that only DBV_Unicode can
  * express (new string escapes, a bytes literal, the BYTES variable)? */
 extern int program_needs_unicode(Program *, int f_index);
-extern int program_uses_bytes_slot(Program *);
+
+/* The earliest version that can express the program's source: DBV_Anon,
+ * DBV_Unicode or DBV_Source.
+ */
+extern DB_Version program_needed_version(Program *, int f_index);
+
+/* Does the program use the built-in variable in SLOT (SLOT_BYTES or
+ * SLOT_COLOR) at all?
+ */
+extern int program_uses_slot(Program *, int slot);
 
 extern void unparse_program(Program *, Unparser_Receiver, void *,
 			    int fully_parenthesize,

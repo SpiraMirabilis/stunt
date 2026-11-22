@@ -84,6 +84,7 @@ typedef enum {
     _TYPE_ITER,			/* map iterator; not visible */
     _TYPE_ANON,			/* anonymous object; user-visible */
     _TYPE_BYTES,		/* sequence of bytes; user-visible */
+    TYPE_COLOR,			/* a colour; user-visible (see color.h) */
     /* THE END - complex aliases come next */
     TYPE_STR = (_TYPE_STR | TYPE_COMPLEX_FLAG),
     TYPE_FLOAT = (_TYPE_FLOAT | TYPE_COMPLEX_FLAG),
@@ -136,6 +137,7 @@ struct Var {
 				 * functions may make one, and it must not
 				 * reach code that expects text. */
 	int32 num;		/* NUM, CATCH, FINALLY */
+	uint32_t color;		/* COLOR (the same bits as `num') */
 	Objid obj;		/* OBJ */
 	enum error err;		/* ERR */
 	Var *list;		/* LIST */

@@ -28,6 +28,7 @@
 
 #include "ast.h"
 #include "code_gen.h"
+#include "color.h"
 #include "config.h"
 #include "decompile.h"
 #include "functions.h"
@@ -99,6 +100,7 @@ static void     check_loop_name(const char *, enum loop_exit_kind);
 %token  <real> tFLOAT
 %token  <string> tSTRING tID tBYTES
 %token  <error> tERROR
+%token  <integer> tCOLOR
 %token  tIF tELSE tELSEIF tENDIF tFOR tIN tENDFOR tRETURN tFORK tENDFORK
 %token  tWHILE tENDWHILE tTRY tENDTRY tEXCEPT tFINALLY tANY tBREAK tCONTINUE
 
@@ -427,6 +429,11 @@ expr:
 		{
 		    $$ = alloc_var(TYPE_OBJ);
 		    $$->e.var.v.obj = $1;
+		}
+	| tCOLOR
+		{
+		    $$ = alloc_var(TYPE_COLOR);
+		    $$->e.var.v.color = $1;
 		}
 	| tERROR
 		{
@@ -824,7 +831,7 @@ static int              lineno, nerrors, must_rename_keywords;
 static Parser_Client    client;
 static void            *client_data;
 static Names           *local_names;
-static int              bytes_name_seen;
+static int              bytes_name_seen, color_name_seen;
 
 static int
 find_id(char *name)
@@ -834,10 +841,16 @@ find_id(char *name)
     /* Code written before the built-in variable BYTES existed may have
      * a variable of that name, usually spelled `bytes'.  It is the
      * built-in variable now; keeping the spelling the program uses
-     * first leaves such code as it was written. */
+     * first leaves such code as it was written.  The same goes for
+     * COLOR. */
     if (slot == SLOT_BYTES && language_version >= DBV_Unicode
 	&& !bytes_name_seen) {
 	bytes_name_seen = 1;
+	free_str(local_names->names[slot]);
+	local_names->names[slot] = str_dup(name);
+    } else if (slot == SLOT_COLOR && language_version >= DBV_Source
+	       && !color_name_seen) {
+	color_name_seen = 1;
 	free_str(local_names->names[slot]);
 	local_names->names[slot] = str_dup(name);
     }
@@ -1253,6 +1266,29 @@ start_over:
 	return type;
     }
     
+    if (c == '$') {
+	/* $#... is a colour literal: `$' cannot be followed by an object
+	 * number in any other way.
+	 */
+	int c2 = lex_getc();
+
+	if (c2 == '#') {
+	    uint32_t color = 0;
+
+	    for (c2 = lex_getc(); isalnum(c2) || c2 == '_'; c2 = lex_getc())
+		stream_add_char(token_stream, c2);
+	    lex_ungetc(c2);
+	    if (!color_parse(stream_contents(token_stream),
+			     stream_length(token_stream), &color))
+		yyerror("Malformed color");
+	    reset_stream(token_stream);
+	    yylval.integer = color;
+	    return tCOLOR;
+	}
+	lex_ungetc(c2);
+	return c;
+    }
+
     if (c == 'b') {
 	/* b"..." is a bytes literal */
 	int c2 = lex_getc();
@@ -1643,7 +1679,7 @@ parse_program(DB_Version version, Parser_Client c, void *data)
     dollars_ok = 0; /* true when the special symbols `^' and `$' are valid */
     loop_stack = 0;
     language_version = version;
-    bytes_name_seen = 0;
+    bytes_name_seen = color_name_seen = 0;
 
     begin_code_allocation();
     yyparse();

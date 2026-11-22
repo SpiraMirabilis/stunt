@@ -18,6 +18,7 @@
 #include "my-string.h"
 
 #include "collection.h"
+#include "color.h"
 #include "config.h"
 #include "database.h"
 #include "dbio.h"
@@ -1166,7 +1167,8 @@ do {								\
 			comparison = ans.v.num;
 			goto finish_comparison;
 		    }
-		} else if (rhs.type != lhs.type || rhs.type == TYPE_LIST || rhs.type == TYPE_MAP) {
+		} else if (rhs.type != lhs.type || rhs.type == TYPE_LIST || rhs.type == TYPE_MAP
+			   || rhs.type == TYPE_COLOR) {
 		    free_var(rhs);
 		    free_var(lhs);
 		    PUSH_ERROR(E_TYPE);
@@ -1776,7 +1778,16 @@ do {								\
 		    err = E_TYPE;
 		else if (obj.is_object() && !db->is_valid(obj))
 		    err = E_INVIND;
-		else {
+		else if (obj.type == TYPE_COLOR && color_has_verb(verb.v.str)) {
+		    /* the verbs that every colour has */
+		    Var r;
+
+		    err = color_call_verb(obj.v.color, verb.v.str, args, &r);
+		    if (err == E_NONE) {
+			free_var(args);
+			PUSH(r);
+		    }
+		} else {
 		    Objid recv = NOTHING;
 		    std::optional<PropRef> h;
 		    Var p;
@@ -1807,6 +1818,7 @@ do {								\
 		    MATCH_TYPE(ERR, err)
 		    MATCH_TYPE(LIST, list)
 		    MATCH_TYPE(MAP, map)
+		    MATCH_TYPE(COLOR, color)
 #undef		    MATCH_TYPE
 
 		    free_var(system);
@@ -3367,27 +3379,32 @@ stored_program_version(DbWriter& w, Program * prog, int f_index)
 	w.set_needs_source();
 	return prog->version;
     }
-    if (program_needs_unicode(prog, f_index)) {
+    DB_Version needed = program_needed_version(prog, f_index);
+
+    if (needed >= DBV_Source)
+	w.set_needs_source();
+    else if (needed >= DBV_Unicode)
 	w.set_needs_unicode();
-	return DBV_Unicode;
-    }
-    return DBV_Anon;
+    return needed;
 }
 
 void
 write_rt_env(DbWriter& w, Program * prog, Var * rt_env, DB_Version version)
 {
     /* `version' is from stored_program_version(): written as an older
-     * version, the variables do not include BYTES, unless the program
-     * has a variable of its own with that name. */
+     * version, the variables do not include BYTES or COLOR, which that
+     * version does not have, unless the program has a variable of its
+     * own with that name. */
     unsigned size = prog->num_var_names;
-    bool skip = prog->version >= DBV_Unicode && version < DBV_Unicode
-	&& !program_uses_bytes_slot(prog);
+    bool skip_bytes = prog->version >= DBV_Unicode && version < DBV_Unicode
+	&& !program_uses_slot(prog, SLOT_BYTES);
+    bool skip_color = prog->version >= DBV_Source && version < DBV_Source
+	&& !program_uses_slot(prog, SLOT_COLOR);
     unsigned i;
 
-    w.printf("%d variables\n", skip ? size - 1 : size);
+    w.printf("%d variables\n", size - skip_bytes - skip_color);
     for (i = 0; i < size; i++) {
-	if (skip && i == SLOT_BYTES)
+	if ((skip_bytes && i == SLOT_BYTES) || (skip_color && i == SLOT_COLOR))
 	    continue;
 	w.write_string(prog->var_names[i]);
 	w.write_var(rt_env[i]);

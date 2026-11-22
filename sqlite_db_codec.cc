@@ -331,6 +331,7 @@ SqliteDatabase::column_value(Stmt& s, int type_col)
     case TYPE_INT:
     case TYPE_OBJ:
     case TYPE_ERR:
+    case TYPE_COLOR:
     case TYPE_CATCH:
     case TYPE_FINALLY:
 	v.type = (var_type) type;
@@ -465,6 +466,12 @@ SqliteDatabase::bin_get(const unsigned char *&p, const unsigned char *end,
 	    v.type = TYPE_STR;
 	    v.v.str = str_new(str);
 	}
+	break;
+    case TYPE_COLOR:
+	if (!get_varint(p, end, &u))
+	    return false;
+	v.type = TYPE_COLOR;
+	v.v.color = (uint32_t) u;
 	break;
     case _TYPE_BYTES:
 	if (!get_varint(p, end, &u) || u > (uint64_t) (end - p))
@@ -1550,6 +1557,7 @@ bin_put(std::string& o, Var v, const FlatFileDatabase::AnonResolver& anon)
     case TYPE_INT:
     case TYPE_OBJ:
     case TYPE_ERR:
+    case TYPE_COLOR:
     case TYPE_CATCH:
     case TYPE_FINALLY:
     case TYPE_STR:
@@ -1576,6 +1584,9 @@ bin_put(std::string& o, Var v, const FlatFileDatabase::AnonResolver& anon)
 	break;
     case TYPE_ERR:
 	put_varint(o, (uint64_t) v.v.err);
+	break;
+    case TYPE_COLOR:
+	put_varint(o, (uint64_t) v.v.color);
 	break;
     case TYPE_STR:
     case TYPE_BYTES:
@@ -1640,6 +1651,7 @@ SqliteDatabase::bind_value(Stmt& s, int type_col, Var v, Batch& b)
     case TYPE_INT:
     case TYPE_OBJ:
     case TYPE_ERR:
+    case TYPE_COLOR:
     case TYPE_CATCH:
     case TYPE_FINALLY:
 	s.bind_int(type_col + 1, v.v.num);

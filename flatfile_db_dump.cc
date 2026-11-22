@@ -1025,6 +1025,7 @@ FlatFileDatabase::write_db_file(DbWriter& w, const char *reason)
      * again then.
      */
     int escapes_before = unparse_new_escapes;
+    int colors_before = unparse_new_colors;
 
     try {
 	w.printf(header_format_string, DBV_Anon);
@@ -1096,6 +1097,8 @@ FlatFileDatabase::write_db_file(DbWriter& w, const char *reason)
 					  " ...\n", reason, i);
 				continue;
 			    }
+			    bool in_string = false;
+
 			    for (size_t k = 0; k + 1 < source.size(); k++)
 				if (source[k] & 0x80)
 				    w.set_needs_unicode();
@@ -1104,7 +1107,11 @@ FlatFileDatabase::write_db_file(DbWriter& w, const char *reason)
 					&& source[k + 1] != '\\')
 					w.set_needs_unicode();
 				    k++;
-				}
+				} else if (source[k] == '"')
+				    in_string = !in_string;
+				else if (!in_string && source[k] == '$'
+					 && source[k + 1] == '#')
+				    w.set_needs_source();	/* a colour */
 			    w.printf("%s.\n", source.c_str());
 			} else
 			    w.write_program(v->program);
@@ -1117,12 +1124,15 @@ FlatFileDatabase::write_db_file(DbWriter& w, const char *reason)
 	    }
 	}
 
-	if (w.needs_source() || w.needs_unicode()
+	bool needs_source = w.needs_source()
+			    || unparse_new_colors != colors_before;
+
+	if (needs_source || w.needs_unicode()
 	    || unparse_new_escapes != escapes_before) {
 	    if (fflush(w.file()) != 0 || fseek(w.file(), 0, SEEK_SET) != 0)
 		throw dbio_failed();
 	    w.printf(header_format_string,
-		     w.needs_source() ? DBV_Source : DBV_Unicode);
+		     needs_source ? DBV_Source : DBV_Unicode);
 	    if (fflush(w.file()) != 0 || fseek(w.file(), 0, SEEK_END) != 0)
 		throw dbio_failed();
 	}

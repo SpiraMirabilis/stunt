@@ -53,6 +53,7 @@
  * everything else is tagged: {"obj":N}, {"err":"E_PERM"}, {"float":1.5},
  * {"b64":"<base64>"} (a value of the bytes type; "bytes" above is a
  * string from a database that predates Unicode strings),
+ * {"color":"FFFF00"} or {"color":"yellow"},
  * {"map":[[k,v],...]}, {"anon":N}, {"clear":true}, {"none":true},
  * {"catch":N}, {"finally":N}.  Anonymous object ids are local to the dump
  * and are assigned in the same order as by the text format.
@@ -63,6 +64,7 @@
 #include <string>
 #include <vector>
 
+#include "color.h"
 #include "my-ctype.h"
 #include "my-stdio.h"
 #include "my-stdlib.h"
@@ -365,6 +367,18 @@ gen_value(JsonWriter& g, Var v, const FlatFileDatabase::AnonResolver& anon)
 	break;
     case TYPE_STR:
 	gen_moo_string(g, v.v.str);
+	break;
+    case TYPE_COLOR:
+	{
+	    Stream *s = new_stream(16);
+
+	    color_add_name(s, v.v.color);
+	    g.begin_object();
+	    gen_key(g, "color");
+	    g.string(stream_contents(s), stream_length(s));
+	    g.end_object();
+	    free_stream(s);
+	}
 	break;
     case TYPE_BYTES:
 	{
@@ -1128,6 +1142,15 @@ FlatFileDatabase::json_value(const JNode& n)
 	    } else if (tag == "bytes") {
 		r.type = TYPE_STR;
 		r.v.str = interned(as_moo_string(n));
+		return r;
+	    } else if (tag == "color") {
+		uint32_t c;
+
+		if (v.kind != JNode::STR
+		    || !color_parse(v.text.data(), v.text.size(), &c))
+		    throw json_load_error("invalid colour value");
+		r.type = TYPE_COLOR;
+		r.v.color = c;
 		return r;
 	    } else if (tag == "b64") {
 		std::string raw;
