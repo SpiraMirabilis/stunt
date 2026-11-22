@@ -80,6 +80,11 @@ typedef enum {
 				 * as C0 8A and C0 80).  A dump that needs none
 				 * of this is still written as DBV_Anon.
 				 */
+    DBV_Source,			/* A verb's code may be stored as it was
+				 * written (`.src'), not as rebuilt from its
+				 * program.  A dump that holds no such code
+				 * is still written as an earlier version.
+				 */
     Num_DB_Versions		/* Special: the current version is this - 1. */
 } DB_Version;
 

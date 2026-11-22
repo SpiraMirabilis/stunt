@@ -1072,6 +1072,10 @@ SqliteDatabase::load(void)
 	    if (!ok && !conn.error.empty())
 		errlog("SQLITE: %s\n", conn.error.c_str());
 	}
+	/* (An old format is rewritten whole, and for text or JSONL
+	 * output the input is only read.) */
+	if (ok && lazy)
+	    ok = upgrade_db_version();
 	ok = ok && load_db();
 	str_intern_close();
 	if (!lazy || copied)

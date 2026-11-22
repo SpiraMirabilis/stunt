@@ -325,6 +325,7 @@ private:
     /* Schema, codec and loading (sqlite_db_codec.cc) */
     static bool create_schema(SqlConn& c);
     bool check_schema(bool *old_format);
+    bool upgrade_db_version(void);
     static const int schema_version;
     sqlite3_int64 meta_int(const char *key, sqlite3_int64 dflt);
     Var column_value(Stmt& s, int type_col);

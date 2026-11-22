@@ -199,6 +199,11 @@ SqliteDatabase::create_schema(SqlConn& c)
 	"  prep INTEGER NOT NULL,"
 	"  iobj INTEGER NOT NULL,"
 	"  code BLOB,"
+	/* Is `code' the text as it was written (1), or rebuilt from
+	 * the program (0)?  The last column: ALTER TABLE adds it there
+	 * to a database from before DBV_Source.
+	 */
+	"  written INTEGER NOT NULL DEFAULT 0,"
 	"  PRIMARY KEY (object, idx));"
 	"CREATE TABLE propvals ("
 	"  object INTEGER NOT NULL,"
@@ -266,6 +271,40 @@ SqliteDatabase::check_schema(bool *old_format)
 	*old_format = true;
 
     return true;
+}
+
+
+/* Brings a database of an earlier `db_version' that needs no rewriting
+ * up to the current one, in place: DBV_Source added `verbs.written'.
+ */
+bool
+SqliteDatabase::upgrade_db_version(void)
+{
+    if (meta_int("db_version", -1) >= current_db_version)
+	return true;
+
+    bool has_written = false;
+    {
+	Stmt s(conn, "SELECT 1 FROM pragma_table_info('verbs')"
+		     " WHERE name = 'written'");
+
+	has_written = s.step() == SQLITE_ROW;
+    }
+    bool ok = conn.exec("BEGIN");
+
+    if (ok && !has_written)
+	ok = conn.exec("ALTER TABLE verbs"
+		       " ADD COLUMN written INTEGER NOT NULL DEFAULT 0");
+    if (ok) {
+	Stmt s(conn, "UPDATE meta SET value = ? WHERE key = 'db_version'");
+
+	s.bind_int(1, current_db_version);
+	ok = s.done();
+    }
+    ok = ok && conn.exec("COMMIT");
+    if (!ok)
+	errlog("SQLITE: Upgrading the database: %s\n", conn.error.c_str());
+    return ok;
 }
 
 

@@ -3356,14 +3356,15 @@ read_activ_as_pi(DbReader& r, activation * a)
 DB_Version
 stored_program_version(DbWriter& w, Program * prog, int f_index)
 {
-    /* A program compiled as DBV_Unicode that uses nothing new is the
-     * same program in DBV_Anon, and its tasks are written as that, so
-     * that a dump needing nothing new stays in the older format. */
+    /* A program compiled as a later version that uses nothing new is
+     * the same program in the earliest version that has all it uses,
+     * and its tasks are written as that, so that a dump needing nothing
+     * new stays in the older format. */
     if (prog->version < DBV_Unicode)
 	return prog->version;
     if (program_needs_unicode(prog, f_index)) {
 	w.set_needs_unicode();
-	return prog->version;
+	return DBV_Unicode;
     }
     return DBV_Anon;
 }
