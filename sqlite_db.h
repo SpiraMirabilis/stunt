@@ -206,6 +206,7 @@ struct Batch {
 	Objid owner;
 	int flags, dobj, prep, iobj;
 	bool has_code;
+	bool written;		/* `code' is the text as it was written */
 	std::string code;
     };
     struct PropdefRow {
@@ -297,7 +298,7 @@ protected:
     void unfault_propvals(Object *o) override
 	{ if (evictable(o)) unload_propvals(o); }
     void fault_program(Object *o, int index) override;
-    std::string stored_source(Object *o, int index) override;
+    std::string stored_source(Object *o, int index, bool *written) override;
 
 private:
     /* Lifecycle, batches and the writer thread (sqlite_db.cc) */
@@ -352,7 +353,9 @@ private:
     bool evictable(Object *o);
     void evict_object(Object *o);
     void evict(void);
-    bool read_code(sqlite3_int64 rowid, int index, std::string *source);
+    bool read_code(sqlite3_int64 rowid, int index, std::string *source,
+		   bool *written);
+    int has_written_col = -1;	/* does `verbs' have `written'?  -1: ask */
     bool load_program(Object *o, int index, sqlite3_int64 rowid);
     bool load_db(void);
     static bool bind_value(Stmt& s, int type_col, Var v, Batch& b);

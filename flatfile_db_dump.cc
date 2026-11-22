@@ -1085,8 +1085,17 @@ FlatFileDatabase::write_db_file(DbWriter& w, const char *reason)
 			     * look for the new escapes ourselves.  A
 			     * backslash only occurs in string literals.
 			     */
-			    std::string source = stored_source(o, vi);
+			    bool written;
+			    std::string source = stored_source(o, vi,
+							       &written);
 
+			    if (written) {
+				w.write_source(source.data(), source.size());
+				if (++i % 5000 == 0 || i == nprogs)
+				    oklog("%s: Done writing %d verb programs"
+					  " ...\n", reason, i);
+				continue;
+			    }
 			    for (size_t k = 0; k + 1 < source.size(); k++)
 				if (source[k] & 0x80)
 				    w.set_needs_unicode();

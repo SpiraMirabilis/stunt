@@ -98,6 +98,12 @@ public:
 				 * the responsibility of the caller.
 				 */
 
+    static Program *parse_source(const char *text, int len,
+				 DB_Version version,
+				 const char *(*fmtr) (void *), void *data);
+				/* Compiles a program from its source, kept
+				 * with the program; errors are logged as
+				 * read_program() does. */
     Program *read_program(DB_Version version,
 			  const char *(*fmtr) (void *),
 			  void *data);
@@ -161,6 +167,9 @@ public:
 
     void write_program(Program *);
     void write_forked_program(Program *prog, int f_index);
+    void write_source(const char *text, int len);
+				/* A program in the form of its source, whole
+				 * lines of text (see read_program()). */
 
     FILE *file() const { return _out; }
 

@@ -304,6 +304,7 @@ SqliteDatabase::upgrade_db_version(void)
     ok = ok && conn.exec("COMMIT");
     if (!ok)
 	errlog("SQLITE: Upgrading the database: %s\n", conn.error.c_str());
+    has_written_col = -1;
     return ok;
 }
 
@@ -768,9 +769,22 @@ SqliteDatabase::read_propvals(Object *o, sqlite3_int64 rowid,
 
 /* Reads the stored source of verb INDEX of the object stored as ROWID. */
 bool
-SqliteDatabase::read_code(sqlite3_int64 rowid, int index, std::string *source)
+SqliteDatabase::read_code(sqlite3_int64 rowid, int index, std::string *source,
+			  bool *written)
 {
-    Stmt s(conn, "SELECT code FROM verbs WHERE object = ? AND idx = ?");
+    /* A database from before DBV_Source that is only being read (for
+     * text or JSONL output) has no `written' column.
+     */
+    if (has_written_col < 0) {
+	Stmt c(conn, "SELECT 1 FROM pragma_table_info('verbs')"
+		     " WHERE name = 'written'");
+
+	has_written_col = c.step() == SQLITE_ROW;
+    }
+
+    Stmt s(conn, has_written_col
+	   ? "SELECT code, written FROM verbs WHERE object = ? AND idx = ?"
+	   : "SELECT code, 0 FROM verbs WHERE object = ? AND idx = ?");
 
     s.bind_int(1, rowid);
     s.bind_int(2, index);
@@ -781,6 +795,7 @@ SqliteDatabase::read_code(sqlite3_int64 rowid, int index, std::string *source)
 	return false;
     }
     *source = s.col_blob(0);
+    *written = s.col_int(1) != 0;
     return true;
 }
 
@@ -791,11 +806,13 @@ bool
 SqliteDatabase::load_program(Object *o, int index, sqlite3_int64 rowid)
 {
     std::string source;
+    bool written;
 
-    if (!read_code(rowid, index, &source))
+    if (!read_code(rowid, index, &source, &written))
 	return false;
 
-    Program *program = program_from_source(source, (Objid) rowid, index);
+    Program *program = program_from_source(source, written, (Objid) rowid,
+					   index);
 
     if (!program) {
 	errlog("SQLITE: Unparsable program for verb %d of object %lld\n",
@@ -1317,11 +1334,12 @@ SqliteDatabase::fault_program(Object *o, int index)
 }
 
 std::string
-SqliteDatabase::stored_source(Object *o, int index)
+SqliteDatabase::stored_source(Object *o, int index, bool *written)
 {
     std::string source;
 
-    read_code(rowid_of(o), index, &source);
+    *written = false;
+    read_code(rowid_of(o), index, &source, written);
     return source;
 }
 
@@ -1742,8 +1760,8 @@ SqliteDatabase::run_batch(SqlConn& c, Batch& b)
     for (size_t i = 0; ok && i < b.verbs.size(); i++) {
 	const Batch::VerbRow& r = b.verbs[i];
 	Stmt s(c, "INSERT OR REPLACE INTO verbs (object, idx, names, owner,"
-		  " flags, dobj, prep, iobj, code)"
-		  " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+		  " flags, dobj, prep, iobj, code, written)"
+		  " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
 
 	s.bind_int(1, r.object);
 	s.bind_int(2, r.idx);
@@ -1757,6 +1775,7 @@ SqliteDatabase::run_batch(SqlConn& c, Batch& b)
 	    s.bind_blob(9, r.code.data(), r.code.size());
 	else
 	    s.bind_null(9);
+	s.bind_int(10, r.written);
 	ok = s.done();
     }
 

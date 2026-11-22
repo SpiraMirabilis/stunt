@@ -348,9 +348,11 @@ protected:
     virtual void fault_program(Object *o, int index) {}
 				/* Loads the program of verb INDEX of O, which
 				 * is unloaded. */
-    virtual std::string stored_source(Object *o, int index)
-	{ return std::string(); }
-				/* The source of that verb, as stored. */
+    virtual std::string stored_source(Object *o, int index, bool *written)
+	{ *written = false; return std::string(); }
+				/* The code of that verb, as stored: the text
+				 * it was written as (*WRITTEN true), or the
+				 * listing made from its program. */
     Program *need_program(Object *o, int index) {
 	o->referenced = true;
 	if (o->verbdefs[index].program == unloaded_program)
@@ -361,11 +363,17 @@ protected:
 	for (int i = 0; i < o->nverbdefs; i++)
 	    need_program(o, i);
     }
-    std::string verb_source(Object *o, int index) {
+    std::string verb_source(Object *o, int index, bool *written) {
 	Program *p = o->verbdefs[index].program;
-	return p == unloaded_program ? stored_source(o, index)
-				     : program_source(p);
+	if (p == unloaded_program)
+	    return stored_source(o, index, written);
+	*written = p->has_source;
+	if (p->has_source)
+	    return std::string(p->source.data(), p->source.bytes());
+	return program_source(p);
     }
+				/* The code of a verb in the form in which it
+				 * is stored, without compiling it. */
     static void priv_free_program(Verbdef *v) {
 	if (v->program && v->program != unloaded_program)
 	    free_program(v->program);
@@ -561,8 +569,8 @@ protected:
     static std::string program_source(Program *program);
 				/* The (decompiled) source, one line per
 				 * `\n'-terminated line. */
-    Program *program_from_source(const std::string& source, Objid oid,
-				 int index);
+    Program *program_from_source(const std::string& source, bool written,
+				 Objid oid, int index);
 				/* Null (after logging) if unparsable; OID and
 				 * INDEX are only used in messages. */
     static std::string capture_runtime_text(

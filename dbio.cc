@@ -413,9 +413,8 @@ DbReader::read_program(DB_Version version, const char *(*fmtr) (void *),
 		text.append(line.p, line.len);
 		text += '\n';
 	    }
-	    s.p = text.data();
-	    s.end = s.p + text.size();
-	    return parse_program_with_source(version, source_client, &s);
+	    return parse_source(text.data(), text.size(), version, fmtr,
+				data);
 	}
     }
 
@@ -586,26 +585,48 @@ receiver(void *data, const char *line)
     w->printf("%s\n", line);
 }
 
+Program *
+DbReader::parse_source(const char *text, int len, DB_Version version,
+		       const char *(*fmtr) (void *), void *data)
+{
+    source_read_state s;
+
+    s.in = 0;
+    s.prev_char = '\n';
+    s.fmtr = fmtr;
+    s.data = data;
+    s.p = text;
+    s.end = text + len;
+    return parse_program_with_source(version, source_client, &s);
+}
+
+void
+DbWriter::write_source(const char *p, int len)
+{
+    /* See DbReader::read_program(). */
+    const char *end = p + len;
+    int nlines = 0;
+
+    for (const char *q = p; q < end; q++)
+	if (*q == '\n')
+	    nlines++;
+    set_needs_source();
+    printf(".src %d\n", nlines);
+    while (p < end) {
+	const char *nl = (const char *) memchr(p, '\n', end - p);
+
+	if (!nl)		/* (every source ends in a newline) */
+	    nl = end;
+	write_string(StrView{p, (int) (nl - p)});
+	p = nl < end ? nl + 1 : end;
+    }
+}
+
 void
 DbWriter::write_program(Program * program)
 {
     if (program->has_source) {
-	/* See DbReader::read_program(). */
-	const char *p = program->source.data();
-	const char *end = p + program->source.bytes();
-	int nlines = 0;
-
-	for (const char *q = p; q < end; q++)
-	    if (*q == '\n')
-		nlines++;
-	set_needs_source();
-	printf(".src %d\n", nlines);
-	while (p < end) {
-	    const char *nl = (const char *) memchr(p, '\n', end - p);
-
-	    write_string(StrView{p, (int) (nl - p)});
-	    p = nl + 1;
-	}
+	write_source(program->source.data(), program->source.bytes());
 	return;
     }
     unparse_program(program, receiver, this, 1, 0, MAIN_VECTOR);

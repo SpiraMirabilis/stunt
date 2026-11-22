@@ -540,18 +540,23 @@ FlatFileDatabase::json_write_object(FILE *f, Objid oid, int anonymous)
 	    gen_key(g, "extra_perms");
 	    gen_int(g, perms & ~0xFF);
 	}
-	gen_key(g, "code");
 	if (v->program) {
-	    std::string source = verb_source(o, i);
+	    bool written;
+	    std::string source = verb_source(o, i, &written);
 	    size_t start = 0, nl;
 
+	    /* "source" is the text as it was written, "code" the listing
+	     * made from the program. */
+	    gen_key(g, written ? "source" : "code");
 	    g.begin_array();
 	    for (; (nl = source.find('\n', start)) != std::string::npos;
 		 start = nl + 1)
 		gen_moo_string(g, StrView(source.substr(start, nl - start)));
 	    g.end_array();
-	} else
+	} else {
+	    gen_key(g, "code");
 	    g.null();
+	}
 	g.end_object();
     }
     g.end_array();
@@ -1238,23 +1243,18 @@ FlatFileDatabase::json_read_object(const JNode& rec, Object *o,
 	v->perms = (short) perms;
 	v->prep = int_field(vn, "prep");
 
-	const JNode& code = need(vn, "code");
+	const JNode *written = vn.get("source");
+	const JNode& code = written ? *written : need(vn, "code");
 	if (code.kind == JNode::ARR) {
 	    std::string text;
 	    for (size_t k = 0; k < code.items.size(); k++)
 		text += as_moo_string(code.items[k]) + "\n";
-	    text += ".\n";
 
-	    FILE *mem = fmemopen((void *) text.data(), text.size(), "r");
-	    if (!mem)
-		throw json_load_error("out of memory");
-	    verb_name_data d = { o->id, i };
-	    DbReader r(mem, current_db_version);
-	    v->program = r.read_program(current_db_version, fmt_json_verb_name, &d);
-	    fclose(mem);
+	    v->program = program_from_source(text, written != nullptr,
+					     o->id, i);
 	    if (!v->program)
 		throw json_load_error("unparsable verb program");
-	} else if (code.kind != JNode::NUL)
+	} else if (written || code.kind != JNode::NUL)
 	    throw json_load_error("\"code\" must be an array or null");
     }
 
@@ -1561,9 +1561,17 @@ FlatFileDatabase::program_source(Program *program)
 }
 
 Program *
-FlatFileDatabase::program_from_source(const std::string& source, Objid oid,
-				      int index)
+FlatFileDatabase::program_from_source(const std::string& source, bool written,
+				      Objid oid, int index)
 {
+    if (written) {
+	verb_name_data d = { oid, index };
+
+	return DbReader::parse_source(source.data(), source.size(),
+				      current_db_version, fmt_json_verb_name,
+				      &d);
+    }
+
     std::string text = source + ".\n";
     FILE *mem = fmemopen((void *) text.data(), text.size(), "r");
     Program *program;

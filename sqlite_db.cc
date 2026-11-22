@@ -210,8 +210,9 @@ SqliteDatabase::snapshot_object(Batch& b, Object *o, sqlite3_int64 rowid,
 	r.prep = v->prep;
 	r.iobj = (perms >> IOBJSHIFT) & OBJMASK;
 	r.has_code = v->program != nullptr;
+	r.written = false;
 	if (r.has_code)
-	    r.code = verb_source(o, i);
+	    r.code = verb_source(o, i, &r.written);
 	b.verbs.push_back(std::move(r));
     };
     if (parts & CH_VERBS) {
@@ -780,6 +781,7 @@ SqliteDatabase::create_new_db(void)
     }
     oklog("CONVERTING on %s finished (%d objects)\n", db_path,
 	  last_used_objid() + 1);
+    has_written_col = -1;	/* the new database has the column */
     return true;
 }
 
