@@ -1854,6 +1854,23 @@ write_forked_task(DbWriter& w, forked_task ft)
 {
     unsigned lineno = find_line_number(ft.program, ft.f_index, 0);
 
+    /* A task forked from a program without source is written as the
+     * decompiled body of its `fork' statement, a program of its own,
+     * and the first number is 0.  The source of a program cannot be cut
+     * up like that: it is written whole, and the first number says
+     * which part of it the task runs: 2 and up for its `fork'
+     * statements in order (fork vector 0 is 2), and 1 for the program
+     * itself.
+     */
+    if (ft.program->has_source) {
+	w.printf("%d %d %d %d\n", ft.f_index + 2, lineno,
+		 (int) ft.start_time, ft.id);
+	write_activ_as_pi(w, ft.a);
+	write_rt_env(w, ft.program, ft.rt_env,
+		     stored_program_version(w, ft.program, ft.f_index));
+	w.write_program(ft.program);
+	return;
+    }
     w.printf("0 %d %d %d\n", lineno, (int) ft.start_time, ft.id);
     write_activ_as_pi(w, ft.a);
     write_rt_env(w, ft.program, ft.rt_env,
@@ -2011,9 +2028,21 @@ read_task_queue(DbReader& r)
 	    return 0;
 	}
 	rt_env = reorder_rt_env(old_rt_env, old_names, old_size, program);
-	program->first_lineno = first_lineno;
+	if (program->has_source) {
+	    /* see write_forked_task() */
+	    int f_index = dummy - 2;
 
-	enqueue_forked(program, a, rt_env, MAIN_VECTOR, start_time, id);
+	    if (f_index < MAIN_VECTOR
+		|| f_index >= (int) program->fork_vectors_size) {
+		errlog("READ_TASK_QUEUE: Bad fork number, count = %d.\n",
+		       count);
+		return 0;
+	    }
+	    enqueue_forked(program, a, rt_env, f_index, start_time, id);
+	} else {
+	    program->first_lineno = first_lineno;
+	    enqueue_forked(program, a, rt_env, MAIN_VECTOR, start_time, id);
+	}
     }
 
     suspended_task_header = r.scanf("%d suspended tasks\n",

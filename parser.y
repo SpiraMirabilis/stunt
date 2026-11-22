@@ -1612,6 +1612,11 @@ parse_program_with_source(DB_Version version, Parser_Client c, void *data)
     prog = parse_program(version, c, data);
     keeping_source = 0;
     if (prog) {
+	/* The source is whole lines. */
+	int len = stream_length(source_stream);
+
+	if (len > 0 && stream_contents(source_stream)[len - 1] != '\n')
+	    stream_add_char(source_stream, '\n');
 	prog->source = str_new(stream_contents(source_stream),
 			       stream_length(source_stream));
 	prog->has_source = true;

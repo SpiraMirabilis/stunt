@@ -15,6 +15,8 @@
     Pavel@Xerox.Com
  *****************************************************************************/
 
+#include <string>
+
 #include "my-ctype.h"
 #include <float.h>
 #include "my-stdarg.h"
@@ -348,10 +350,75 @@ my_getc(void *data)
 static Parser_Client parser_client =
 {my_error, my_warning, my_getc};
 
+/* The source of a program, read from memory. */
+struct source_read_state : program_read_state {
+    const char *p, *end;
+};
+
+static int
+source_getc(void *data)
+{
+    source_read_state *s = (source_read_state *) data;
+
+    return s->p < s->end ? (unsigned char) *s->p++ : EOF;
+}
+
+static Parser_Client source_client =
+{my_error, my_warning, source_getc};
+
+/* A program is stored in one of two forms.  One that has no source is
+ * its decompiled listing, followed by a line with just a dot; no line
+ * of a listing starts with a dot.  One that has its source (since
+ * DBV_Source) is
+ *
+ *     .src <number of lines>
+ *
+ * followed by that many lines, each written as a string is, so that
+ * any text can be stored: a line of source may start with a dot.
+ */
 Program *
 DbReader::read_program(DB_Version version, const char *(*fmtr) (void *),
 		       void *data)
 {
+    if (_version >= DBV_Source) {
+	int c = fgetc(_in);
+
+	if (c != '.')
+	    ungetc(c, _in);
+	else {
+	    source_read_state s;
+	    std::string text;
+	    int nlines;
+	    char nl;
+
+	    s.in = _in;
+	    s.prev_char = '\n';
+	    s.fmtr = fmtr;
+	    s.data = data;
+
+	    c = fgetc(_in);
+	    if (c == '\n') {	/* no source, and an empty listing */
+		s.p = s.end = 0;
+		return parse_program(version, source_client, &s);
+	    }
+	    ungetc(c, _in);
+	    if (fscanf(_in, "src %d%c", &nlines, &nl) != 2
+		|| nl != '\n' || nlines < 0) {
+		my_error(&s, "Bad program header");
+		return 0;
+	    }
+	    for (int i = 0; i < nlines; i++) {
+		StrView line = read_string();
+
+		text.append(line.p, line.len);
+		text += '\n';
+	    }
+	    s.p = text.data();
+	    s.end = s.p + text.size();
+	    return parse_program_with_source(version, source_client, &s);
+	}
+    }
+
     program_read_state s;
 
     s.in = _in;
@@ -522,6 +589,25 @@ receiver(void *data, const char *line)
 void
 DbWriter::write_program(Program * program)
 {
+    if (program->has_source) {
+	/* See DbReader::read_program(). */
+	const char *p = program->source.data();
+	const char *end = p + program->source.bytes();
+	int nlines = 0;
+
+	for (const char *q = p; q < end; q++)
+	    if (*q == '\n')
+		nlines++;
+	set_needs_source();
+	printf(".src %d\n", nlines);
+	while (p < end) {
+	    const char *nl = (const char *) memchr(p, '\n', end - p);
+
+	    write_string(StrView{p, (int) (nl - p)});
+	    p = nl + 1;
+	}
+	return;
+    }
     unparse_program(program, receiver, this, 1, 0, MAIN_VECTOR);
     printf(".\n");
 }

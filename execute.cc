@@ -3362,6 +3362,11 @@ stored_program_version(DbWriter& w, Program * prog, int f_index)
      * new stays in the older format. */
     if (prog->version < DBV_Unicode)
 	return prog->version;
+    if (prog->has_source) {
+	/* It is written as its source, whole. */
+	w.set_needs_source();
+	return prog->version;
+    }
     if (program_needs_unicode(prog, f_index)) {
 	w.set_needs_unicode();
 	return DBV_Unicode;
