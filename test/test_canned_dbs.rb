@@ -26,7 +26,7 @@ class TestCannedDbs < Test::Unit::TestCase
   end
 
   def log_and_diff(original, backup)
-    _, _, log, wait = Open3.popen3 %[./moo #{original} #{backup} 9899]
+    _, _, log, wait = Open3.popen3 %[#{ENV["MOO"] || "build/moo"} #{original} #{backup} 9899]
     wait.value
 
     _, diff, _, wait = Open3.popen3 %[diff #{original} #{backup}]

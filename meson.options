@@ -1,0 +1,8 @@
+option('mysql', type: 'feature', value: 'auto',
+       description: 'The mysql_*() built-in functions (needs the MySQL or MariaDB client library)')
+
+option('random_device', type: 'string', value: '',
+       description: 'File to seed the random number generator from (default: /dev/random if it exists)')
+
+option('version_src', type: 'string', value: '',
+       description: 'File to use as version_src.h (source control information for server_version(); see version_src.txt)')

@@ -67,7 +67,9 @@ static registry bi_function_registries[] =
     register_system,
     register_exec,
     register_crypto,
+#ifdef ENABLE_MYSQL
     register_mysql,
+#endif
     register_sqlite_client,
     register_color
 };

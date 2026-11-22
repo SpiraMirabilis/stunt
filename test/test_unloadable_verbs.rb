@@ -17,7 +17,7 @@ class TestUnloadableVerbs < Test::Unit::TestCase
   # Runs the server in emergency mode on the given databases, feeding it
   # the given commands.  Returns the evaluation results and the log lines.
   def emergency(args, commands)
-    out, status = Open3.capture2e("./moo -e #{args} 0", :stdin_data => (commands + ['quit']).join("\n") + "\n")
+    out, status = Open3.capture2e("#{ENV["MOO"] || "build/moo"} -e #{args} 0", :stdin_data => (commands + ['quit']).join("\n") + "\n")
     assert status.success?
     lines = out.lines.map(&:chomp)
     [lines.select { |l| l.start_with?('=> ') }.map { |l| l[3..-1] }, lines]
