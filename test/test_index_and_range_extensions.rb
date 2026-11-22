@@ -110,7 +110,7 @@ class TestIndexAndRangeExtensions < Test::Unit::TestCase
       set_verb_code(o, 'foobar') do |vc|
         vc << 'return "foobar"[^ + 2 ^ 2 .. $ - #0.off];'
       end
-      vc = simplify command %|; return verb_code(#{o}, "foobar");|
+      vc = simplify command %|; return decompiled_verb_code(#{o}, "foobar");|
       assert_equal ['return "foobar"[^ + 2 ^ 2..$ - $off];'], vc
     end
   end

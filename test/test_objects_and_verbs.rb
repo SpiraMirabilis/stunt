@@ -600,6 +600,35 @@ class TestObjectsAndVerbs < Test::Unit::TestCase
     end
   end
 
+  ## decompiled_verb_code
+
+  def test_that_decompiled_verb_code_rebuilds_the_code_from_the_program
+    run_test_as('programmer') do
+      o = create(:nothing)
+      add_verb(o, [player, 'rw', 'foobar'], ['any', 'in', 'this'])
+      set_verb_code(o, 'foobar', ['if (1) return 1 + 2 * 3; endif'])
+      assert_equal ['if (1)', '  return 1 + 2 * 3;', 'endif'], simplify(command(%Q|; return decompiled_verb_code(#{o}, "foobar");|))
+      assert_equal ['if (1)', '  return 1 + (2 * 3);', 'endif'], simplify(command(%Q|; return decompiled_verb_code(#{o}, "foobar", 1);|))
+      assert_equal ['if (1)', 'return 1 + 2 * 3;', 'endif'], simplify(command(%Q|; return decompiled_verb_code(#{o}, "foobar", 0, 0);|))
+      assert_equal ['if (1)', 'return 1 + (2 * 3);', 'endif'], simplify(command(%Q|; return decompiled_verb_code(#{o}, "foobar", 1, 0);|))
+    end
+  end
+
+  def test_that_decompiled_verb_code_fails_as_verb_code_does
+    o = nil
+    run_test_as('wizard') do
+      o = create(:nothing)
+      add_verb(o, [player, 'x', 'foobar'], ['any', 'in', 'this'])
+      assert_equal E_VERBNF, simplify(command(%Q|; return decompiled_verb_code(#{o}, "nope");|))
+      assert_equal E_INVARG, simplify(command(%Q|; return decompiled_verb_code(#-1, "foobar");|))
+      assert_equal E_TYPE, simplify(command(%Q|; return decompiled_verb_code(1, "foobar");|))
+      assert_equal [], simplify(command(%Q|; return decompiled_verb_code(#{o}, "foobar");|))
+    end
+    run_test_as('programmer') do
+      assert_equal E_PERM, simplify(command(%Q|; return decompiled_verb_code(#{o}, "foobar");|))
+    end
+  end
+
   ## set_verb_code
 
   def test_that_set_verb_code_works_on_objects

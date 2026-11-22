@@ -212,7 +212,7 @@ class TestUnicode < Test::Unit::TestCase
       assert_equal [], eval(%Q|return set_verb_code(#{o}, "v", {"return \\"\\\\u{e9}\\\\u{1F600}\\";"});|)
       assert_equal [0xE9, 0x1F600], eval(%Q|s = #{o}:v(); r = {}; for c in (s) r = {@r, ord(c)}; endfor return r;|)
       # the code comes back with the characters themselves, not escapes
-      assert_equal 1, eval(%Q|return verb_code(#{o}, "v") == {"return \\"\\u{e9}\\u{1F600}\\";"};|)
+      assert_equal 1, eval(%Q|return decompiled_verb_code(#{o}, "v") == {"return \\"\\u{e9}\\u{1F600}\\";"};|)
       assert_equal [], eval(%Q|return set_verb_code(#{o}, "v", verb_code(#{o}, "v"));|)
       assert_equal 2, eval(%Q|return length(#{o}:v());|)
     end

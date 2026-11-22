@@ -65,39 +65,39 @@ class TestLooping < Test::Unit::TestCase
       set_verb_code(o, 'test') do |vc|
         vc << 'for i, i in ({}); break i; endfor;'
       end
-      vc = simplify command %|; return verb_code(#{o}, "test");|
+      vc = simplify command %|; return decompiled_verb_code(#{o}, "test");|
       assert_equal ['for i, i in ({})', '  break i;', 'endfor'], vc
 
       set_verb_code(o, 'test') do |vc|
         vc << 'for i, j in ({}); break i; endfor;'
       end
-      vc = simplify command %|; return verb_code(#{o}, "test");|
+      vc = simplify command %|; return decompiled_verb_code(#{o}, "test");|
       assert_equal ['for i, j in ({})', '  break i;', 'endfor'], vc
 
       set_verb_code(o, 'test') do |vc|
         vc << 'for i, j in ({}); break j; endfor;'
       end
-      vc = simplify command %|; return verb_code(#{o}, "test");|
+      vc = simplify command %|; return decompiled_verb_code(#{o}, "test");|
       assert_equal ['for i, j in ({})', '  break j;', 'endfor'], vc
 
       set_verb_code(o, 'test') do |vc|
         vc << 'for i, j in ({}); break j; continue i; endfor;'
       end
-      vc = simplify command %|; return verb_code(#{o}, "test");|
+      vc = simplify command %|; return decompiled_verb_code(#{o}, "test");|
       assert_equal ['for i, j in ({})', '  break j;', '  continue i;', 'endfor'], vc
 
       # strings
       set_verb_code(o, 'test') do |vc|
         vc << 'for i, j in ("foobar"); break j; continue i; endfor;'
       end
-      vc = simplify command %|; return verb_code(#{o}, "test");|
+      vc = simplify command %|; return decompiled_verb_code(#{o}, "test");|
       assert_equal ['for i, j in ("foobar")', '  break j;', '  continue i;', 'endfor'], vc
 
       # maps
       set_verb_code(o, 'test') do |vc|
         vc << 'for v, k in (["one" -> 1, "two" -> "two", "three" -> 3.0]); break k; continue v; endfor;'
       end
-      vc = simplify command %|; return verb_code(#{o}, "test");|
+      vc = simplify command %|; return decompiled_verb_code(#{o}, "test");|
       assert_equal ['for v, k in (["one" -> 1, "two" -> "two", "three" -> 3.0])', '  break k;', '  continue v;', 'endfor'], vc
     end
   end

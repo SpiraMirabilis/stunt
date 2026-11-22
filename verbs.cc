@@ -648,6 +648,8 @@ register_verbs(void)
 		      TYPE_ANY, TYPE_ANY);
     register_function("verb_code", 2, 4, bf_verb_code,
 		      TYPE_ANY, TYPE_ANY, TYPE_ANY, TYPE_ANY);
+    register_function("decompiled_verb_code", 2, 4, bf_verb_code,
+		      TYPE_ANY, TYPE_ANY, TYPE_ANY, TYPE_ANY);
     register_function("set_verb_code", 3, 3, bf_set_verb_code,
 		      TYPE_ANY, TYPE_ANY, TYPE_LIST);
     register_function("respond_to", 2, 2, bf_respond_to,
