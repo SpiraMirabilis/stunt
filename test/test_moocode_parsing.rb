@@ -254,4 +254,19 @@ class TestMoocodeParsing < Test::Unit::TestCase
     end
   end
 
+  def test_that_compile_errors_give_the_line_of_the_text
+    run_test_as('programmer') do
+      o = create(:nothing)
+      add_verb(o, [player, 'xd', 'v'], ['this', 'none', 'this'])
+      assert_equal ['Line 1:  syntax error'], set_verb_code(o, 'v', ['x = ;'])
+      assert_equal ['Line 3:  syntax error'], set_verb_code(o, 'v', ['x = 1;', '', 'x = ;'])
+      # a comment's lines count
+      assert_equal ['Line 4:  syntax error'], set_verb_code(o, 'v', ['/* one', ' * two', ' */', 'x = ;'])
+      assert_equal ['Line 2:  syntax error'], set_verb_code(o, 'v', ['/* one */ x = 1; /* two', '*/ x = ;', '/* three */'])
+      assert_equal ['Line 5:  syntax error'], set_verb_code(o, 'v', ['if (1)', '  /*', '', '  */', '  x = ;', 'endif'])
+      # a comment that ends in `**/' is not ended there (and never was)
+      assert_equal ['Line 3:  End of program while in a comment'], set_verb_code(o, 'v', ['/* one **/', 'x = ;'])
+    end
+  end
+
 end

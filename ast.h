@@ -130,6 +130,7 @@ struct Cond_Arm {
     Cond_Arm *next;
     Expr *condition;
     Stmt *stmt;
+    int lineno;			/* of `if' or `elseif'; see Stmt */
 };
 
 struct Except_Arm {
@@ -139,11 +140,13 @@ struct Except_Arm {
     Stmt *stmt;
     /* This field is for convenience during code generation and decompiling */
     int label;
+    int lineno;			/* of `except'; see Stmt */
 };
 
 struct Stmt_Cond {
     Cond_Arm *arms;
     Stmt *otherwise;
+    int else_lineno;		/* of `else'; see Stmt */
 };
 
 struct Stmt_List {
@@ -179,6 +182,7 @@ struct Stmt_Catch {
 struct Stmt_Finally {
     Stmt *body;
     Stmt *handler;
+    int handler_lineno;		/* of `finally'; see Stmt */
 };
 
 enum Stmt_Kind {
@@ -202,6 +206,14 @@ struct Stmt {
     Stmt *next;
     enum Stmt_Kind kind;
     union Stmt_Data s;
+    /* Where the statement is in the source text: the line of its first
+     * token, and the line of the keyword that ends it (`endif', `endfor'
+     * and so on; for a statement without one, the line of its `;').
+     * Lines count from 1.  Only the parser sets these and the `lineno'
+     * fields of the arms; in a tree built by the decompiler they are 0.
+     */
+    int lineno;
+    int end_lineno;
 };
 
 

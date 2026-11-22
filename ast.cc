@@ -163,6 +163,11 @@ alloc_stmt(enum Stmt_Kind kind)
 
     result->kind = kind;
     result->next = 0;
+    result->lineno = result->end_lineno = 0;
+    if (kind == STMT_COND)
+	result->s.cond.else_lineno = 0;
+    else if (kind == STMT_TRY_FINALLY)
+	result->s.finally.handler_lineno = 0;
     return result;
 }
 
@@ -174,6 +179,7 @@ alloc_cond_arm(Expr * condition, Stmt * stmt)
     result->condition = condition;
     result->stmt = stmt;
     result->next = 0;
+    result->lineno = 0;
     return result;
 }
 
@@ -187,6 +193,7 @@ alloc_except(int id, Arg_List * codes, Stmt * stmt)
     result->stmt = stmt;
     result->label = 0;
     result->next = 0;
+    result->lineno = 0;
     return result;
 }
 

@@ -66,6 +66,9 @@ enum loop_exit_kind { LOOP_BREAK, LOOP_CONTINUE };
 static void     check_loop_name(const char *, enum loop_exit_kind);
 %}
 
+/* The line of every token, for the `lineno' fields of the tree. */
+%locations
+
 %union {
   Stmt         *stmt;
   Expr         *expr;
@@ -140,7 +143,11 @@ statement:
 		{
 
 		    $$ = alloc_stmt(STMT_COND);
+		    $$->lineno = @1.first_line;
+		    $$->end_lineno = @8.first_line;
+		    $$->s.cond.else_lineno = $7 ? @7.first_line : 0;
 		    $$->s.cond.arms = alloc_cond_arm($3, $5);
+		    $$->s.cond.arms->lineno = @1.first_line;
 		    $$->s.cond.arms->next = $6;
 		    $$->s.cond.otherwise = $7;
 		}
@@ -153,6 +160,8 @@ statement:
 		    $$ = alloc_stmt(STMT_LIST);
 		    $$->s.list.id = find_id($2);
 		    $$->s.list.index = -1;
+		    $$->lineno = @1.first_line;
+		    $$->end_lineno = @9.first_line;
 		    $$->s.list.expr = $5;
 		    $$->s.list.body = $8;
 		    pop_loop_name();
@@ -167,6 +176,8 @@ statement:
 		    $$ = alloc_stmt(STMT_LIST);
 		    $$->s.list.id = find_id($2);
 		    $$->s.list.index = find_id($4);
+		    $$->lineno = @1.first_line;
+		    $$->end_lineno = @11.first_line;
 		    $$->s.list.expr = $7;
 		    $$->s.list.body = $10;
 		    pop_loop_name();
@@ -179,6 +190,8 @@ statement:
 	  statements tENDFOR
 		{
 		    $$ = alloc_stmt(STMT_RANGE);
+		    $$->lineno = @1.first_line;
+		    $$->end_lineno = @11.first_line;
 		    $$->s.range.id = find_id($2);
 		    $$->s.range.from = $5;
 		    $$->s.range.to = $7;
@@ -193,6 +206,8 @@ statement:
 		{
 		    $$ = alloc_stmt(STMT_WHILE);
 		    $$->s.loop.id = -1;
+		    $$->lineno = @1.first_line;
+		    $$->end_lineno = @7.first_line;
 		    $$->s.loop.condition = $3;
 		    $$->s.loop.body = $6;
 		    pop_loop_name();
@@ -205,6 +220,8 @@ statement:
 		{
 		    $$ = alloc_stmt(STMT_WHILE);
 		    $$->s.loop.id = find_id($2);
+		    $$->lineno = @1.first_line;
+		    $$->end_lineno = @8.first_line;
 		    $$->s.loop.condition = $4;
 		    $$->s.loop.body = $7;
 		    pop_loop_name();
@@ -217,6 +234,8 @@ statement:
 		{
 		    $$ = alloc_stmt(STMT_FORK);
 		    $$->s.fork.id = -1;
+		    $$->lineno = @1.first_line;
+		    $$->end_lineno = @7.first_line;
 		    $$->s.fork.time = $3;
 		    $$->s.fork.body = $6;
 		    resume_loop_scope();
@@ -229,6 +248,8 @@ statement:
 		{
 		    $$ = alloc_stmt(STMT_FORK);
 		    $$->s.fork.id = find_id($2);
+		    $$->lineno = @1.first_line;
+		    $$->end_lineno = @8.first_line;
 		    $$->s.fork.time = $4;
 		    $$->s.fork.body = $7;
 		    resume_loop_scope();
@@ -236,6 +257,8 @@ statement:
 	| expr ';'
 		{
 		    $$ = alloc_stmt(STMT_EXPR);
+		    $$->lineno = @1.first_line;
+		    $$->end_lineno = @2.first_line;
 		    $$->s.expr = $1;
 		}
 	| tBREAK ';'
@@ -243,46 +266,63 @@ statement:
 		    check_loop_name(0, LOOP_BREAK);
 		    $$ = alloc_stmt(STMT_BREAK);
 		    $$->s.exit = -1;
+		    $$->lineno = @1.first_line;
+		    $$->end_lineno = @2.first_line;
 		}
 	| tBREAK tID ';'
 		{
 		    check_loop_name($2, LOOP_BREAK);
 		    $$ = alloc_stmt(STMT_BREAK);
 		    $$->s.exit = find_id($2);
+		    $$->lineno = @1.first_line;
+		    $$->end_lineno = @3.first_line;
 		}
 	| tCONTINUE ';'
 		{
 		    check_loop_name(0, LOOP_CONTINUE);
 		    $$ = alloc_stmt(STMT_CONTINUE);
 		    $$->s.exit = -1;
+		    $$->lineno = @1.first_line;
+		    $$->end_lineno = @2.first_line;
 		}
 	| tCONTINUE tID ';'
 		{
 		    check_loop_name($2, LOOP_CONTINUE);
 		    $$ = alloc_stmt(STMT_CONTINUE);
 		    $$->s.exit = find_id($2);
+		    $$->lineno = @1.first_line;
+		    $$->end_lineno = @3.first_line;
 		}
 	| tRETURN expr ';'
 		{
 		    $$ = alloc_stmt(STMT_RETURN);
 		    $$->s.expr = $2;
+		    $$->lineno = @1.first_line;
+		    $$->end_lineno = @3.first_line;
 		}
 	| tRETURN ';'
 		{
 		    $$ = alloc_stmt(STMT_RETURN);
 		    $$->s.expr = 0;
+		    $$->lineno = @1.first_line;
+		    $$->end_lineno = @2.first_line;
 		}
 	| ';'
 		{ $$ = 0; }
 	| tTRY statements excepts tENDTRY
 		{
 		    $$ = alloc_stmt(STMT_TRY_EXCEPT);
+		    $$->lineno = @1.first_line;
+		    $$->end_lineno = @4.first_line;
 		    $$->s._catch.body = $2;
 		    $$->s._catch.excepts = $3;
 		}
 	| tTRY statements tFINALLY statements tENDTRY
 		{
 		    $$ = alloc_stmt(STMT_TRY_FINALLY);
+		    $$->lineno = @1.first_line;
+		    $$->end_lineno = @5.first_line;
+		    $$->s.finally.handler_lineno = @3.first_line;
 		    $$->s.finally.body = $2;
 		    $$->s.finally.handler = $4;
 		}
@@ -294,6 +334,8 @@ elseifs:
 	| elseifs tELSEIF '(' expr ')' statements
 		{
 		    Cond_Arm *this_arm = alloc_cond_arm($4, $6);
+
+		    this_arm->lineno = @2.first_line;
 		    
 		    if ($1) {
 		        Cond_Arm *tmp = $1;
@@ -316,7 +358,10 @@ elsepart:
 
 excepts:
 	  tEXCEPT except
-		{ $$ = $2; }
+		{
+		    $2->lineno = @1.first_line;
+		    $$ = $2;
+		}
 	| excepts tEXCEPT
 		{
 		    Except_Arm *tmp = $1;
@@ -338,6 +383,7 @@ excepts:
 		    while (tmp->next)
 			tmp = tmp->next;
 
+		    $4->lineno = @2.first_line;
 		    tmp->next = $4;
 		    $$ = $1;
 		}
@@ -1051,8 +1097,22 @@ check_two_dots(void)     /* look ahead for .. but don't consume */
 }
 
 
+static int next_token(void);
+
+/* `lineno' counts every newline of the text, so that it is the line a
+ * token is on: tokens do not span lines.
+ */
 static int
 yylex(void)
+{
+    int token = next_token();
+
+    yylloc.first_line = yylloc.last_line = lineno;
+    return token;
+}
+
+static int
+next_token(void)
 {
     int c;
 
@@ -1075,6 +1135,8 @@ start_over:
 		    if (c == '/')
 			goto start_over;
 		}
+		if (c == '\n')
+		    lineno++;
 		if (c == EOF) {
 		    yyerror("End of program while in a comment");
 		    return c;
