@@ -346,10 +346,41 @@ class TestBytes < Test::Unit::TestCase
     end
   end
 
-  def test_that_bytes_are_not_json
+  # In JSON a bytes value is a string of base64.  The mode that keeps
+  # types marks it, and parse_json() gives the bytes back.
+  def test_that_bytes_are_base64_in_json
     run_test_as('programmer') do
-      assert_equal E_INVARG, _(%q|generate_json(b"abc")|)
-      assert_equal E_INVARG, _(%q|generate_json({b"abc"})|)
+      assert_equal '"YWJj"', _(%q|generate_json(b"abc")|)
+      assert_equal '["YWJj",""]', _(%q|generate_json({b"abc", b""})|)
+      assert_equal '"YWJj|bytes"', _(%q|generate_json(b"abc", "embedded-types")|)
+      assert_equal '"AP8K|bytes"', _(%q|generate_json(b"\\x00\\xff\\n", "embedded-types")|)
+      assert_equal '"|bytes"', _(%q|generate_json(b"", "embedded-types")|)
+      assert_equal 'b"abc"', _(%q|toliteral(parse_json("\\"YWJj\|bytes\\"", "embedded-types"))|)
+      assert_equal 'b""', _(%q|toliteral(parse_json("\\"\|bytes\\"", "embedded-types"))|)
+      # without types it is a string, like an object number
+      assert_equal '"YWJj|bytes"', _(%q|toliteral(parse_json("\\"YWJj\|bytes\\""))|)
+      assert_equal '"YWJj"', _(%q|toliteral(parse_json(generate_json(b"abc")))|)
+    end
+  end
+
+  def test_that_bytes_go_through_json_and_back
+    run_test_as('programmer') do
+      assert_equal 1, eval(%q|v = {b"", b"\x00\xff\n\"q", {b"a", "a", 1}, ["k" -> b"\xfe", b"key" -> {b"\x80"}]}; return parse_json(generate_json(v, "embedded-types"), "embedded-types") == v;|)
+      assert_equal 1, eval(%q|x = b"\x00\xfe"; for i in [1..10] x = x + x; endfor return parse_json(generate_json(x, "embedded-types"), "embedded-types") == x;|)
+      # as a map key
+      assert_equal '{"YQ==|bytes":1}', eval(%q|return generate_json([b"a" -> 1], "embedded-types");|)
+      assert_equal '{"YQ==":1}', eval(%q|return generate_json([b"a" -> 1]);|)
+      assert_equal '[b"a" -> 1]', eval(%q|return toliteral(parse_json("{\"YQ==\|bytes\":1}", "embedded-types"));|)
+    end
+  end
+
+  def test_that_a_string_that_looks_like_bytes_stays_a_string
+    run_test_as('programmer') do
+      assert_equal '"YWJj|bytes|str"', _(%q|generate_json("YWJj\|bytes", "embedded-types")|)
+      assert_equal '"YWJj|bytes"', _(%q|toliteral(parse_json(generate_json("YWJj\|bytes", "embedded-types"), "embedded-types"))|)
+      assert_equal '"YWJj|bytes"', _(%q|generate_json("YWJj\|bytes")|)
+      # what is before the mark is not base64
+      assert_equal '"not base64!|bytes"', _(%q|toliteral(parse_json("\\"not base64!\|bytes\\"", "embedded-types"))|)
     end
   end
 

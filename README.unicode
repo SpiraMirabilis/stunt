@@ -135,7 +135,7 @@ file opened in binary mode, and the input of exec().  What they return is
 still a binary string.
 
 tostr() of a bytes value is "[bytes]"; toliteral() gives the literal.
-generate_json() does not take bytes.
+generate_json() writes bytes as a string of base64 (see "JSON" below).
 
 JSON
 ----
@@ -146,6 +146,22 @@ name: \n is a newline and é is "é" (it used to give "~0A" and
 pair is U+FFFD.  generate_json() escapes control characters and writes
 everything else as it is, so any string survives generate_json() followed
 by parse_json().  It no longer reads "~0A" in a string as a newline.
+
+A bytes value is written as a string of base64.  In "embedded-types"
+mode, the mode that marks object numbers and errors so that they come
+back as what they were, it is marked too:
+
+    generate_json(b"abc")                       => "\"YWJj\""
+    generate_json(b"abc", "embedded-types")     => "\"YWJj|bytes\""
+    parse_json("\"YWJj|bytes\"", "embedded-types")  => b"abc"
+
+and so a value with bytes in it, also as keys of a map, survives
+generate_json() and parse_json() in that mode.  In the default mode the
+base64 comes back as a string, as "#1" does for an object number.  A
+string that itself ends in "|bytes" is written with "|str" after it in
+"embedded-types" mode, as strings ending in "|obj" and the others
+always were.  JSON written by an earlier server from such a string has
+no "|str", and now reads as bytes if what is before the mark is base64.
 
 Databases
 ---------
