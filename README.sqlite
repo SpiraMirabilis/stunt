@@ -177,6 +177,9 @@ A property value's `type' is its type code in the text format, and its
     list, map         BLOB: a compact binary encoding (see bin_get() in
                       sqlite_db_codec.cc), whose first byte is 0x01
 
+`verbs.code' is the verb's code as it was written if `verbs.written' is
+1, and otherwise the listing rebuilt from its program (see README.source).
+
 This is schema version 2.  A database in schema version 1 (without
 `has_anon', and possibly with lists and maps as JSON TEXT) is loaded in
 full and rewritten in the current schema when it is opened.  So is a
