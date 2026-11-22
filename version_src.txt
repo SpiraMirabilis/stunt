@@ -96,15 +96,21 @@ options.h.  If you go beyond this, you should delete or modify that file.
     said repository should provide instructions on how to
     generate version_src.h from repository logs.
 
-Most likely, you will need to symlink ./verion_hook to a provided
-shell (or perl) script, which you can then modify to taste.
+The build generates an empty version_src.h in the build directory.  To
+use a file of your own, name it when setting up the build:
 
-./version_hook, if present and executable, is invoked by GNUmakefile
-on every invocation of GNU make in your source directory.  If you are
-using some other version of make, you will need to invoke version_hook
-by some other means, e.g., Git's checkout hook -- which admittedly
-cannot capture make variable overrides, but can at least set useful
-values for the "source" group.
+    meson setup build -Dversion_src=/path/to/version_src.h
+
+The file is copied into the build directory then, and again whenever
+it changes.  Do not put a version_src.h into the source directory; the
+build refuses to run if there is one, because it would be used in place
+of the generated file.
+
+(Earlier, GNUmakefile ran ./version_hook on every invocation of make to
+regenerate the file.  A script that writes the file can still be run
+by hand, or from Git's checkout hook, before building.  The "make"
+group, for make command line variables, is empty unless the file
+defines VERSION_MAKEVARS.)
 
 
 FORMAT OF version_src.h

@@ -158,12 +158,36 @@ UTF-8 when they are valid UTF-8, and as Latin-1 otherwise.
 
 ## Building
 
-The server needs libsqlite3 and the MySQL client library (on
-Debian/Ubuntu: `libsqlite3-dev` and `libmysqlclient-dev`). `Makefile.in`
-looks for MySQL in `/usr/include/mysql` and `/usr/lib/mysql`.
+The server is built with [Meson](https://mesonbuild.com/) and ninja. It
+needs a C++17 compiler, bison and libsqlite3 (on Debian/Ubuntu:
+`libsqlite3-dev`).
 
-    ./configure
-    make
+    meson setup build
+    ninja -C build
+
+The server is then `build/moo`. Nothing is written into the source
+directory, so several builds can exist side by side:
+
+    meson setup build-asan -Db_sanitize=address,undefined
+
+Options, given to `meson setup` as `-Dname=value`:
+
+| Option | Meaning |
+|---|---|
+| `mysql` | `auto` (the default) builds the `mysql_*` built-ins when the MySQL or MariaDB client library is found (`libmysqlclient-dev`); `enabled` requires it; `disabled` leaves them out |
+| `random_device` | the file the random number generator is seeded from; `/dev/random` by default |
+| `version_src` | a file to use as `version_src.h`, see `version_src.txt` |
+| `optimization`, `buildtype`, ... | Meson's own; the default is `-O2 -g` |
+
+The settings in `options.h` are edited by hand, as before. The build
+instructions in `README.lambdamoo` (`configure` and `make`) no longer
+apply.
+
+Other targets, built only when named: `ninja -C build keywords`
+regenerates `keywords.cc` from `keywords.gperf`; `client_bsd` and
+`client_sysv` are the simple clients; `ProgrammersManual.info` (and
+`.txt`, `.html`, `.pdf`, `.dvi`, `.ps`) build the manual when the texinfo
+tools are installed.
 
 `README.tests` describes the test suite.
 

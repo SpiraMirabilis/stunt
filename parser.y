@@ -17,8 +17,8 @@
  *****************************************************************************/
 
 /*************************************************************************/
-/* NOTE: If you add an #include here, make sure you properly update the  */
-/*       parser.o dependency line in the Makefile.                       */
+/* NOTE: The build runs bison on this file; the dependencies on the     */
+/*       headers included here are found by the compiler.               */
 /*************************************************************************/
 
 #include "my-ctype.h"

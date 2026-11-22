@@ -16,8 +16,9 @@ To run the tests:
     ln -s `which sleep` sleep
     ln -s `which true` true
 
-5) In one console/terminal/window, run the Stunt server:
-    ./moo Test.db /dev/null 9898
+5) In one console/terminal/window, run the Stunt server (built as
+   README.md describes) from this directory:
+    build/moo Test.db /dev/null 9898
 
 6) In another console/terminal/window, run the tests:
-    make tests
+    for test in test/test_*.rb ; do ruby -Itest/lib $test ; done

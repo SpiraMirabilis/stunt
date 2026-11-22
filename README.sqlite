@@ -19,6 +19,7 @@ Building
 --------
 
 The server links with libsqlite3 (on Debian/Ubuntu: libsqlite3-dev).
+README.md describes the build.
 
 Command line
 ------------
