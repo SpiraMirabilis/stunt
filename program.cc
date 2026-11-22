@@ -84,7 +84,9 @@ unloadable_program(void)
     return p;
 }
 
-/* MOO_KEEP_SOURCE=1 turns keeping the source on, 0 off. */
+/* Verbs keep their source unless MOO_KEEP_SOURCE=0 is in the environment,
+ * which is for comparing with servers that do not.
+ */
 bool
 keep_verb_source(void)
 {
@@ -93,7 +95,7 @@ keep_verb_source(void)
     if (keep < 0) {
 	const char *e = getenv("MOO_KEEP_SOURCE");
 
-	keep = e && *e ? atoi(e) != 0 : 0;
+	keep = e && *e ? atoi(e) != 0 : 1;
     }
     return keep;
 }
