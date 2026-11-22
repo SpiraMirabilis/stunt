@@ -37,3 +37,4 @@ extern void register_system(void);
 extern void register_exec(void);
 extern void register_crypto(void);
 extern void register_mysql(void);
+extern void register_sqlite_client(void);

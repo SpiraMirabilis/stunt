@@ -203,3 +203,102 @@ back; MOO_SQLITE_EVICT=random (or random:SEED) drops a random half, and
 of some objects only the large values.  MOO_SQLITE_LARGE_VALUE=BYTES
 changes what counts as a large value (0: every string, bytes value, list
 and map).
+
+Using SQLite from MOO code
+--------------------------
+
+This has nothing to do with the format the server keeps its own database
+in: these built-in functions let MOO code keep data in SQLite databases
+of its own.  They are for wizards only (others get E_PERM).
+
+The databases are files in the fileio directory (`files/' in the
+server's working directory), and pathnames follow the fileio rules: no
+`..', and no component starting with a dot below the first.  The server's
+own database, and the files next to it, cannot be opened or deleted
+(E_PERM), under any name.
+
+    sqlite_open(path [, mode])           => handle
+        mode is "rw" (the default: the file must exist), "rwc" (create
+        it if needed) or "ro" (read only).  At most 16 databases can be
+        open (E_QUOTA).  A file that cannot be opened or is not a
+        database raises E_FILE.
+    sqlite_close(handle)
+        Also finalizes the handle's cursors.
+    sqlite_handles()                     => list of the open handles
+    sqlite_status(handle)                => map
+        "path", "mode" ("rw" or "ro"), "changes" (rows changed by the
+        last statement), "total_changes", "last_insert_rowid" and
+        "cursors" (the number of open cursors).
+    sqlite_delete(path)
+        Removes a database that is not open, with its -wal, -shm and
+        -journal files.
+
+    sqlite_query(handle, sql [, params [, maps]])   => list of rows
+        Runs one statement to its end and returns all its rows, each a
+        list of values; {} for a statement without rows.  If `maps' is
+        true, each row is a map from column name to value.
+    sqlite_prepare(handle, sql [, params])          => cursor
+    sqlite_next_row(cursor)                         => row, or 0
+        Returns the next row as a list.  After the last row it returns 0
+        and the cursor is gone; an error ends the cursor too.
+    sqlite_column_names(cursor)                     => list of strings
+    sqlite_finalize(cursor)
+        Ends a cursor before its last row.  At most 64 cursors can be
+        open (E_QUOTA).
+
+`sql' is a single statement.  Never build it from text that came from
+somewhere else: write `?' (or `:name', `@name', `$name') where a value
+goes and give the values in `params', a list in the order of the `?', or
+a map from name to value (the name with or without its prefix):
+
+    h = sqlite_open("notes.db", "rwc");
+    sqlite_query(h, "create table if not exists notes (who, body)");
+    sqlite_query(h, "insert into notes values (?, ?)", {player, text});
+    rows = sqlite_query(h, "select body from notes where who = :who",
+                        ["who" -> player]);
+    sqlite_close(h);
+
+Every parameter of the statement must be given, and no more.
+
+Values are converted like this:
+
+    MOO value        in SQLite         and back
+    integer          INTEGER           integer, or a float if it does
+                                       not fit in 32 bits
+    object number    INTEGER           integer
+    float            REAL              float
+    string           TEXT (UTF-8)      string; text that is not valid
+                                       UTF-8 comes back as bytes
+    bytes            BLOB              bytes
+    E_NONE           NULL              E_NONE
+
+Any other value as a parameter raises E_TYPE.
+
+Errors.  A statement that SQLite refuses raises E_INVARG with SQLite's
+message; the value of the error is {code, message}, where the code is
+SQLite's extended result code (1 for a syntax error, 1555 for a
+duplicate primary key, 5 for a locked database, and so on).  An unknown
+handle or cursor raises E_INVARG.
+
+Limits.  A string or bytes value longer than `max_string_concat', or a
+result larger than `max_list_value_bytes', is refused like any other
+value that is too large (E_QUOTA if `max_concat_catchable' is set,
+otherwise the task is aborted): use LIMIT, or a cursor.  A statement
+that is still running when the task runs out of seconds is interrupted,
+and the task ends as it would anywhere else.
+
+Things to know:
+
+  * The server does nothing else while a statement runs.  A statement
+    that has to wait for another program's lock on the file gives up
+    after a second ("database is locked", code 5).
+  * A cursor that has returned a row and is not at its end keeps the
+    database locked against writers.  Finish or finalize cursors within
+    the task that made them.
+  * Handles and cursors are numbers that mean nothing after the server
+    restarts; all databases are closed at shutdown.
+  * ATTACH, DETACH and VACUUM INTO are refused, since they would reach
+    files outside the fileio directory.  A plain VACUUM works.
+  * Nothing is said about the journal mode: a new database has SQLite's
+    default (a rollback journal).  "pragma journal_mode = wal" makes
+    concurrent readers and one writer possible.

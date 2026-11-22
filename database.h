@@ -687,6 +687,13 @@ public:
 				 * Backends without a dump file may ignore this.
 				 */
 
+    virtual bool is_own_file(const char *path) { return false; }
+				/* True if PATH (which need not exist) is one
+				 * of the files this database reads or writes,
+				 * under whatever name.  Nothing else in the
+				 * server may open or remove such a file.
+				 */
+
     /**** memory ****/
 
     virtual void set_cache_limit(int megabytes, int idle_seconds) {}

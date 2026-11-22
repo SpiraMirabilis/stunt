@@ -178,6 +178,7 @@ public:
     bool checkpoints_async(void) override { return true; }
 #endif
     int32 disk_size(void) override;
+    bool is_own_file(const char *path) override;
     void shutdown(void) override;
     int valid(Objid oid) override;
     int is_valid(Var obj) override;

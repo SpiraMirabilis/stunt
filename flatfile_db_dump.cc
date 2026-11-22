@@ -20,6 +20,8 @@
  *****************************************************************************/
 
 #include <unordered_set>
+#include <limits.h>
+#include <string>
 
 #include "my-stat.h"
 #include "my-unistd.h"
@@ -1332,6 +1334,85 @@ FlatFileDatabase::disk_size(void)
 	return -1;
     else
 	return st.st_size;
+}
+
+/* PATH with its directory resolved (symbolic links and all), so that
+ * two names for one place compare equal even when the file itself does
+ * not exist.  Empty if the directory does not exist.
+ */
+static std::string
+canonical_path(const char *path)
+{
+    char buf[PATH_MAX];
+
+    if (realpath(path, buf))
+	return buf;
+
+    std::string p = path;
+    size_t slash = p.rfind('/');
+    std::string dir = slash == std::string::npos ? "."
+		      : slash == 0 ? "/" : p.substr(0, slash);
+    std::string base = slash == std::string::npos ? p : p.substr(slash + 1);
+
+    if (!realpath(dir.c_str(), buf))
+	return "";
+
+    std::string r = buf;
+
+    if (r != "/")
+	r += "/";
+    return r + base;
+}
+
+static bool
+same_existing_file(const char *a, const char *b)
+{
+    struct stat sa, sb;
+
+    return stat(a, &sa) == 0 && stat(b, &sb) == 0
+	   && sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino;
+}
+
+bool
+FlatFileDatabase::is_own_file(const char *path)
+{
+    /* The files next to a database: SQLite's, the copy an SQLite
+     * database is converted into, and the panic dump.  Checkpoints are
+     * written to `<name>.#<n>#'.
+     */
+    static const char *const suffixes[] = {
+	"", "-wal", "-shm", "-journal", ".#new#", ".PANIC"
+    };
+    struct stat st;
+
+    /* A symbolic link to nothing could become one of our files. */
+    if (lstat(path, &st) == 0 && S_ISLNK(st.st_mode) && stat(path, &st) != 0)
+	return true;
+
+    std::string c = canonical_path(path);
+
+    for (const char *name : { input_db_name, dump_db_name }) {
+	if (!name)
+	    continue;
+
+	std::string n = canonical_path(name);
+
+	for (const char *suffix : suffixes) {
+	    if (same_existing_file(path,
+				   (std::string(name) + suffix).c_str()))
+		return true;
+	    if (!n.empty() && c == n + suffix)
+		return true;
+	}
+
+	std::string generation = n + ".#";
+
+	if (!n.empty() && c.size() > generation.size()
+	    && c.compare(0, generation.size(), generation) == 0
+	    && c.back() == '#')
+	    return true;
+    }
+    return false;
 }
 
 void

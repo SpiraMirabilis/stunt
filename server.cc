@@ -52,6 +52,7 @@
 #include "quota.h"
 #include "random.h"
 #include "server.h"
+#include "sqlite_client.h"
 #include "storage.h"
 #include "streams.h"
 #include "structures.h"
@@ -1801,6 +1802,8 @@ main(int argc, char **argv)
     }
 
     gc_collect();
+
+    sqlite_client_shutdown();
 
     db->shutdown();
 

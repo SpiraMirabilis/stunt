@@ -67,8 +67,8 @@ CXXSRCS = ast.cc base64.cc code_gen.cc collection.cc crypto.cc \
 	functions.cc garbage.cc json.cc keywords.cc list.cc log.cc \
 	map.cc match.cc name_lookup.cc network.cc net_mplex.cc \
 	net_proto.cc numbers.cc objects.cc parse_cmd.cc pattern.cc \
-	program.cc property.cc quota.cc server.cc sqlite_db.cc \
-	sqlite_db_codec.cc storage.cc streams.cc str_intern.cc \
+	program.cc property.cc quota.cc server.cc sqlite_client.cc \
+	sqlite_db.cc sqlite_db_codec.cc storage.cc streams.cc str_intern.cc \
 	sym_table.cc system.cc tasks.cc timers.cc unparse.cc utf8.cc \
 	utils.cc \
 	verbs.cc version.cc moosql.cc
@@ -89,7 +89,8 @@ HDRS = ast.h base64.h bf_register.h code_gen.h collection.h crypto.h \
 	http_parser.h json.h keywords.h list.h log.h map.h match.h \
 	name_lookup.h network.h net_mplex.h net_multi.h net_proto.h \
 	numbers.h opcode.h options.h parse_cmd.h parser.h pattern.h preps.h \
-	program.h quota.h random.h regexpr.h server.h sqlite_db.h storage.h \
+	program.h quota.h random.h regexpr.h server.h sqlite_client.h \
+	sqlite_db.h storage.h \
 	streams.h structures.h str_intern.h sym_table.h tasks.h \
 	timers.h tokens.h unicode_fold.h unparse.h utf8.h utils.h verbs.h \
 	version.h \
@@ -454,7 +455,7 @@ execute.o: execute.cc my-string.h config.h collection.h structures.h \
  dbio.h streams.h decompile.h ast.h parser.h sym_table.h eval_env.h \
  eval_vm.h execute.h opcode.h parse_cmd.h functions.h list.h log.h map.h \
  numbers.h sosemanuk.h server.h network.h tasks.h timers.h my-time.h \
- utils.h
+ unparse.h utils.h
 extensions.o: extensions.cc bf_register.h functions.h my-stdio.h config.h \
  execute.h database.h preps.h program.h structures.h storage.h \
  my-string.h options.h version.h opcode.h parse_cmd.h utils.h streams.h
@@ -503,7 +504,8 @@ network.o: network.cc options.h config.h net_multi.cc my-ctype.h \
  my-fcntl.h my-ioctl.h my-signal.h my-stdio.h my-stdlib.h my-string.h \
  my-unistd.h list.h structures.h storage.h streams.h log.h net_mplex.h \
  net_multi.h net_proto.h network.h server.h database.h preps.h program.h \
- version.h timers.h my-time.h utils.h execute.h opcode.h parse_cmd.h
+ version.h timers.h my-time.h utf8.h utils.h execute.h opcode.h \
+ parse_cmd.h
 net_mplex.o: net_mplex.cc options.h config.h net_mp_selct.cc my-string.h \
  my-sys-time.h my-types.h log.h my-stdio.h structures.h storage.h \
  net_mplex.h
@@ -542,7 +544,13 @@ server.o: server.cc my-types.h config.h my-signal.h my-stdarg.h \
  streams.h disassemble.h exec.h execute.h opcode.h parse_cmd.h \
  functions.h garbage.h list.h log.h nettle/sha2.h nettle/nettle-types.h \
  network.h server.h numbers.h sosemanuk.h parser.h quota.h random.h \
- tasks.h timers.h my-time.h unparse.h utils.h linenoise.h
+ sqlite_client.h tasks.h timers.h my-time.h unparse.h utf8.h utils.h \
+ linenoise.h
+sqlite_client.o: sqlite_client.cc my-stat.h config.h my-string.h \
+ my-unistd.h bf_register.h database.h preps.h program.h structures.h \
+ my-stdio.h storage.h options.h version.h execute.h opcode.h parse_cmd.h \
+ fileio.h functions.h list.h streams.h log.h map.h numbers.h sosemanuk.h \
+ server.h network.h sqlite_client.h utf8.h utils.h
 sqlite_db.o: sqlite_db.cc my-stdio.h config.h my-stdlib.h my-string.h \
  dbio.h program.h structures.h storage.h options.h version.h streams.h \
  list.h log.h map.h server.h network.h database.h preps.h sqlite_db.h \
@@ -599,13 +607,13 @@ moosql.o: moosql.cc moosql.h numbers.h sosemanuk.h structures.h \
  yajl/yajl_lex.h json.h yajl/yajl_gen.h
 net_single.o: net_single.cc my-ctype.h config.h my-fcntl.h my-stdio.h \
  my-unistd.h log.h structures.h storage.h my-string.h options.h network.h \
- server.h database.h preps.h program.h version.h streams.h utils.h \
+ server.h database.h preps.h program.h version.h streams.h utf8.h utils.h \
  execute.h opcode.h parse_cmd.h
 net_multi.o: net_multi.cc my-ctype.h config.h my-fcntl.h my-ioctl.h \
  my-signal.h my-stdio.h my-stdlib.h my-string.h my-unistd.h list.h \
  structures.h storage.h options.h streams.h log.h net_mplex.h net_multi.h \
  net_proto.h network.h server.h database.h preps.h program.h version.h \
- timers.h my-time.h utils.h execute.h opcode.h parse_cmd.h
+ timers.h my-time.h utf8.h utils.h execute.h opcode.h parse_cmd.h
 net_mp_selct.o: net_mp_selct.cc my-string.h config.h my-sys-time.h \
  options.h my-types.h log.h my-stdio.h structures.h storage.h net_mplex.h
 net_mp_poll.o: net_mp_poll.cc my-poll.h config.h log.h my-stdio.h \
