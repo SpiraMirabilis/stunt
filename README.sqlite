@@ -87,8 +87,8 @@ contents, parents and children; the names of the properties it defines;
 its verbs' names, owners, flags and argument specifiers; and every
 anonymous object in full.  What is read on first use: each object's
 property values (all of them together, except large ones) and each verb's
-program.  A large value, that is a string, list or map stored in more
-than 16 KB, is read on its own when that property is first read; reading
+program.  A large value, that is a string, bytes value, list or map
+stored in more than 16 KB, is read on its own when that property is first read; reading
 another property of the object, or the owner or permissions of this one,
 or assigning to it, doesn't read it.  (A value that refers to an anonymous
 object is never treated as large.)
@@ -169,7 +169,8 @@ A property value's `type' is its type code in the text format, and its
 
     int, obj, err     INTEGER
     float             REAL
-    str               BLOB (the exact bytes)
+    str               BLOB (UTF-8)
+    bytes             BLOB (the bytes; type 13)
     clear             NULL
     anonymous object  INTEGER: its number n (its row has id -n), or -1
                       if it was invalid when first stored
@@ -178,7 +179,9 @@ A property value's `type' is its type code in the text format, and its
 
 This is schema version 2.  A database in schema version 1 (without
 `has_anon', and possibly with lists and maps as JSON TEXT) is loaded in
-full and rewritten in the current schema when it is opened.  `contents',
+full and rewritten in the current schema when it is opened.  So is a
+database written before strings were Unicode (`db_version' below 14 in
+`meta'): its strings are converted as README.unicode describes.  `contents',
 `parents' and `children' are JSON.  To look at values, convert the
 database to JSONL:
 
@@ -198,4 +201,5 @@ MOO_SQLITE_EVICT=all makes the server drop everything it can from memory
 between tasks, whatever the limit, so that everything is constantly read
 back; MOO_SQLITE_EVICT=random (or random:SEED) drops a random half, and
 of some objects only the large values.  MOO_SQLITE_LARGE_VALUE=BYTES
-changes what counts as a large value (0: every string, list and map).
+changes what counts as a large value (0: every string, bytes value, list
+and map).

@@ -1,0 +1,178 @@
+Unicode strings and the bytes type
+==================================
+
+A MOO string is Unicode text.  It can hold any character, including
+newline, NUL and the other control characters.  Raw bytes that are not
+text have a type of their own, bytes.
+
+Strings
+-------
+
+length(), indexing, ranges and every position a built-in takes or returns
+(index(), rindex(), match(), rmatch(), substitute(), strsub(), strtr(),
+`for c in (str)') count characters, that is Unicode code points:
+
+    length("héllo")            => 5
+    "héllo"[2]                 => "é"
+    index("héllo", "l")        => 3
+
+A character built from several code points (a letter followed by a
+combining accent, some emoji) counts as several.  The server does not
+normalize: "é" as one code point and as "e" plus a combining accent are
+different strings.
+
+Inside the server strings are UTF-8, and the size limits
+($server_options.max_string_concat and friends) and value_bytes() count
+bytes, as before.  Strings of ASCII characters behave and perform as they
+always did.
+
+    chr(int, ...)    the string made of the characters with those codes;
+                     E_INVARG for a code that is not a character
+    ord(str)         the code of the string's first character; E_INVARG
+                     for the empty string
+
+Case
+----
+
+Comparison ignores case as before, now for all of Unicode: `==', `<' on
+strings, `in', map keys, property and verb names, object matching, and
+index(), strsub(), strtr() and match() without their case-matters
+argument.  The server uses Unicode's simple case folding (Unicode 16),
+which maps one character to one character, so "STRASSE" and "straße" are
+different.  equal() and strcmp() stay exact.
+
+Maps keep their keys in this order too, so keys outside ASCII sort by
+character code.
+
+String literals
+---------------
+
+    \"  \\        a quote, a backslash
+    \n  \r  \t    newline, carriage return, tab
+    \e            escape (27)
+    \0            NUL
+    \xHH          the character with that code, two hexadecimal digits
+    \u{H...}      the character with that code, one to six digits
+
+Any other character after a backslash stands for itself, as before.  This
+changes old code in one way: "\n" used to mean the letter n.  The server
+itself never wrote that form, so stored verbs are not affected.
+
+toliteral() and verb_code() write control characters as these escapes, so
+every string has a literal on one line that evaluates to it.
+
+Connections
+-----------
+
+A connection has a text encoding.  Input is converted from it and output
+to it:
+
+    set_connection_option(conn, "encoding", "utf-8" | "latin-1" | "ascii")
+    connection_option(conn, "encoding")
+
+The default is "utf-8", or $server_options.default_encoding if that names
+an encoding (looked up for the listener first, like the connection
+messages).  "utf8", "latin1", "iso-8859-1" and "us-ascii" are accepted
+too.
+
+On input, bytes that are not valid in the encoding are dropped, and so
+are control characters other than tab, as always; a UTF-8 character may
+arrive split over several packets.  Backspace and delete remove one whole
+character.  On output, a character the encoding lacks is sent as "?".
+
+A "latin-1" connection sends the characters 128 to 255 as those bytes,
+which is what code that builds telnet sequences out of single characters
+(chr(255), ...) needs.  On a "utf-8" connection the same characters are
+sent as two bytes each.
+
+Binary connections (the "binary" option) are not affected: they read and
+write "~XX" binary strings, or bytes values, byte for byte.
+
+Files and other text
+--------------------
+
+Files opened in text mode are UTF-8: bytes that are not valid UTF-8, and
+control characters, are dropped when reading.  So are the scripts given
+with -c and -f.  Emergency mode and the log use UTF-8.
+
+The bytes type
+--------------
+
+A bytes value is a sequence of bytes, each an integer from 0 to 255.
+typeof() gives BYTES (13).  The literal is b"...", with the escapes
+above; \xHH is the byte HH, \u is not allowed, and characters outside
+ASCII must be written as escapes.
+
+    b"abc"[1]                  => 97
+    b"abcd"[2..3]              => b"bc"
+    x = b"abc"; x[1] = 255;    x is b"\xFFbc"
+    x[2..3] = b"";             x is b"\xFF"
+    b"ab" + b"cd"              => b"abcd"
+    for c in (b"ab") ...       c is 97, then 98
+    length(b"\xC3\xA9")        => 2
+
+BYTES is a built-in variable like STR and LIST, and like them it can be
+assigned.  Code written earlier that has a variable called "bytes"
+therefore runs as before, and keeps its spelling of the name.
+
+Comparison (`==', `<', `in', map keys) is exact, byte by byte.  Bytes and
+strings never compare equal and cannot be added; convert first:
+
+    encode(str [, encoding])   the bytes of the string; E_INVARG if the
+                               string has a character the encoding lacks
+    decode(bytes [, encoding]) the string for the bytes; E_INVARG if they
+                               are not valid in the encoding
+    binary_to_bytes("~XX...")  the bytes a binary string stands for
+    bytes_to_binary(bytes)     the binary string for the bytes
+
+The encodings are those of connections, "utf-8" by default.
+
+The built-ins that take a "~XX" binary string take bytes as well:
+notify() on a binary connection, encode_base64(), binary_hash(),
+binary_hmac() (data and key; also the key of string_hmac() and
+value_hmac()), encode_binary(), file_write() and file_writeline() on a
+file opened in binary mode, and the input of exec().  What they return is
+still a binary string.
+
+tostr() of a bytes value is "[bytes]"; toliteral() gives the literal.
+generate_json() does not take bytes.
+
+JSON
+----
+
+parse_json() turns the escapes in a JSON string into the characters they
+name: \n is a newline and é is "é" (it used to give "~0A" and
+"~C3~A9").  𝄞, a surrogate pair, is one character; half a
+pair is U+FFFD.  generate_json() escapes control characters and writes
+everything else as it is, so any string survives generate_json() followed
+by parse_json().  It no longer reads "~0A" in a string as a newline.
+
+Databases
+---------
+
+Text databases written by this server are format version 13, as before,
+unless the database holds something version 13 cannot express; then they
+are version 14.  That is the case for a string with a character outside
+ASCII, a newline or a NUL; a bytes value; and verb code that uses the new
+string escapes, a bytes literal or the value of BYTES (a verb that
+assigns to a variable of that name does not count).  A version 13 dump
+is byte for byte what older servers write and read; they refuse version
+14.
+
+In version 14 a newline inside a string is written as the bytes C0 8A and
+a NUL as C0 80 (neither occurs in UTF-8), so a string still takes one
+line.  A bytes value has the type code 13 and one line of base64.
+
+Strings in older databases that contain bytes above 127 are read as UTF-8
+when they are valid UTF-8 and as Latin-1 otherwise.  (So a one-character
+string holding the byte 255 becomes the character 255; on a "latin-1"
+connection it is sent as that byte again.)
+
+JSONL dumps and SQLite databases store UTF-8.  A bytes value is
+{"b64":"<base64>"} in JSONL and a BLOB with type 13 in SQLite.  An SQLite
+database written before Unicode strings is loaded in full and rewritten
+once when it is first opened.
+
+A verb whose stored code cannot be parsed, which can happen only when a
+database file was edited by hand, raises E_VERBNF ("Verb code could not
+be loaded") when it is called.
