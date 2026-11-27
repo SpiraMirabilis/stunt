@@ -1,6 +1,12 @@
 option('mysql', type: 'feature', value: 'auto',
        description: 'The mysql_*() built-in functions (needs the MySQL or MariaDB client library)')
 
+option('mdbx', type: 'feature', value: 'auto',
+       description: 'The libmdbx database backend (uses system libmdbx or vendored mdbx/)')
+
+option('lz4', type: 'feature', value: 'auto',
+       description: 'LZ4 compression for large values in the libmdbx backend')
+
 option('random_device', type: 'string', value: '',
        description: 'File to seed the random number generator from (default: /dev/random if it exists)')
 

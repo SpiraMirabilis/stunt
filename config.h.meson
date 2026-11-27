@@ -304,6 +304,12 @@
 
 #mesondefine ENABLE_MYSQL
 
+/* Define this if the libmdbx database backend is enabled. */
+#mesondefine ENABLE_MDBX
+
+/* Define this if liblz4 is available for compressing large values. */
+#mesondefine ENABLE_LZ4
+
 /* The following code figures out how to express a 32-bit integer type on your
  * machine.
  */

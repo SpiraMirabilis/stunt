@@ -276,11 +276,16 @@ class TestSqliteClient < Test::Unit::TestCase
     links = {
       'test_sqlite_client_live.tmp' => live,
       'test_sqlite_client_wal.tmp' => live + '-wal',
+      'test_sqlite_client_lck.tmp' => live + '-lck',
       'test_sqlite_client_panic.tmp' => live + '.PANIC',
     }
     links.each { |name, target| File.symlink(target, "files/#{name}") }
-    # (an SQLite database changes while its server runs)
-    before = File.binread(live) unless File.binread(live, 15) == 'SQLite format 3'
+    # (an SQLite or MDBX database changes while its server runs)
+    hdr = File.binread(live, 28)
+    live_mutates = hdr && (hdr.start_with?('SQLite format 3') ||
+      (hdr.bytesize >= 28 && (hdr.getbyte(10) & 0x08) != 0 &&
+       (hdr.byteslice(20, 8).unpack1('Q<') >> 8) == 0x59659DBDEF4C11))
+    before = File.binread(live) unless live_mutates
     run_test_as('wizard') do
       links.each_key do |name|
         ['rw', 'rwc', 'ro'].each do |mode|

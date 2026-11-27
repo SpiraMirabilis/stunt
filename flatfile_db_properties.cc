@@ -610,6 +610,7 @@ FlatFileDatabase::set_property_value(const PropRef& h, Var value)
 	else
 	    free_var(prop->var);
 	prop->var = value;
+	prop->cache &= ~PV_EXTERNAL;
 	note_changed_slot(o, h.slot);
     } else {
 	Object *o = priv_dereference(h.target);

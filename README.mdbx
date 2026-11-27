@@ -1,0 +1,78 @@
+The libmdbx database backend
+============================
+
+In addition to text, JSONL and SQLite, the server can keep its database in a
+libmdbx file (`-M`), sharing the same incremental background saving, lazy
+loading and cache eviction semantics as the SQLite backend while optimizing
+for minimum fault latency and maximum throughput:
+
+  * Zero-copy mmap reads: faulting an object's property values (`fault_slots`)
+    is a single B+tree lookup decoded directly from mapped memory without SQL
+    parsing, `std::map` lookups, or UTF-8 re-validation.
+  * Packed binary schema (`bin-2`): object headers, `propdefs` and verb
+    metadata live in one contiguous scan at startup; all small property values
+    of an object pack into one blob with delta-coded owner/permissions and
+    1-byte `TYPE_CLEAR` slots, while large values (>4 KB) live in a separate
+    `largevals` table so updating sibling properties never rewrites them.
+  * O(n) sorted map decoding: MOO maps are stored in key order and rebuilt
+    into balanced red-black trees without key comparisons.
+  * Compiled verb bytecode cache: `verbs` stores both canonical source and
+    version-tagged compiled bytecode, avoiding Bison re-parsing on verb faults
+    (with automatic fallback to compiling from source on version mismatch).
+  * Optional LZ4 compression for `largevals` (on by default when built with
+    liblz4), controllable per database via `$server_options.db_compress`.
+  * Auto-growing / auto-shrinking database geometry and `MDBX_SAFE_NOSYNC`
+    durability with explicit `mdbx_env_sync()` on checkpoints and shutdown.
+
+Command line
+------------
+
+    moo [-J|-M|-S|-T] ... input-db output-db [port]
+
+The input format (text, JSONL, SQLite or libmdbx) is detected automatically.
+The options select the output format:
+
+    -M    write libmdbx
+    -S    write SQLite
+    -T    write text
+    -J    write JSONL
+
+Cross-format conversion works directly in any direction, for example:
+
+    echo quit | moo -e -M Minimal.db minimal.mdbx 0
+    echo quit | moo -e -M db.sqlite db.mdbx 0
+    echo quit | moo -e -S db.mdbx db.sqlite 0
+    echo quit | moo -e -T db.mdbx db.db 0
+
+A libmdbx database uses `MDBX_NOSUBDIR`, creating a regular file `output-db`
+and a companion lock file `output-db-lck`. Both are protected by
+`is_own_file()` from `fileio` and `sqlite_*` built-ins.
+
+Configuration
+-------------
+
+Server options (via `$server_options` and `load_server_options()`):
+
+  * `$server_options.db_cache_mb` (falls back to `sqlite_cache_mb`, then
+    `MOO_DB_CACHE_MB` / `MOO_SQLITE_CACHE_MB`): memory budget in MB for loaded
+    property values and verb programs (0 = unlimited).
+  * `$server_options.db_cache_seconds` (falls back to `sqlite_cache_seconds`,
+    then `MOO_DB_CACHE_SECONDS` / `MOO_SQLITE_CACHE_SECONDS`): idle eviction
+    time in seconds.
+  * `$server_options.db_compress` (0 = off, 1 = on; falls back to
+    `MOO_MDBX_COMPRESS`, default 1 when built with liblz4): controls LZ4
+    compression of `largevals` (>4 KB, kept only when shrinking by >=25%).
+    Toggling this property and calling `load_server_options()` converts
+    existing `largevals` entries in place on the background writer thread with
+    no main-thread pause.
+
+Environment variables:
+
+  * `MOO_DB_COMMIT_INTERVAL` (seconds, default 1.0)
+  * `MOO_DB_LARGE_VALUE` (bytes, default 4096 for libmdbx)
+  * `MOO_MDBX_SYNC`: `safe_nosync` (default; crash-safe async commits + full
+    sync on checkpoints/shutdown), `nometasync`, or `durable` (fsync every
+    commit)
+  * `MOO_MDBX_MAX_MB`: maximum dynamic database size in MB (default 65536)
+  * `MOO_MDBX_COMPRESS`: `1` (default) or `0`
+  * `MOO_DB_EVICT=all|random[:seed]` and `MOO_DB_AUDIT=1|final` (testing)

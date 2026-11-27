@@ -138,6 +138,41 @@ if mysql_dep.found()
   conf.set('ENABLE_MYSQL', 1)
 endif
 
+mdbx_opt = get_option('mdbx')
+mdbx_dep = dependency('', required: false)
+mdbx_vendored = false
+if not mdbx_opt.disabled()
+  mdbx_dep = dependency('libmdbx', required: false)
+  if mdbx_dep.found() and not cxx.has_header('mdbx.h++', dependencies: mdbx_dep)
+    mdbx_dep = dependency('', required: false)
+  endif
+  if not mdbx_dep.found() and fs.exists(meson.project_source_root() / 'mdbx/mdbx.c')
+    mdbx_vendored = true
+  endif
+  if mdbx_opt.enabled() and not mdbx_dep.found() and not mdbx_vendored
+    error('-Dmdbx=enabled, but libmdbx was not found and vendored mdbx/ is missing.')
+  endif
+endif
+
+lz4_opt = get_option('lz4')
+lz4_dep = dependency('', required: false)
+if not lz4_opt.disabled()
+  lz4_dep = dependency('liblz4', required: false)
+  if not lz4_dep.found()
+    lz4_dep = cc.find_library('lz4', has_headers: 'lz4.h', required: false)
+  endif
+  if lz4_opt.enabled() and not lz4_dep.found()
+    error('-Dlz4=enabled, but liblz4 was not found.  Install its development package (Debian/Ubuntu: liblz4-dev).')
+  endif
+endif
+
+if mdbx_dep.found() or mdbx_vendored
+  conf.set('ENABLE_MDBX', 1)
+endif
+if lz4_dep.found()
+  conf.set('ENABLE_LZ4', 1)
+endif
+
 configure_file(input: 'config.h.meson', output: 'config.h', configuration: conf)
 
 # version.cc includes this for source control information; see
@@ -218,6 +253,7 @@ c_sources = files(
 cxx_sources = files(
   'ast.cc',
   'base64.cc',
+  'bin_codec.cc',
   'code_gen.cc',
   'collection.cc',
   'color.cc',
@@ -251,6 +287,7 @@ cxx_sources = files(
   'network.cc',
   'numbers.cc',
   'objects.cc',
+  'paged_db.cc',
   'parse_cmd.cc',
   'pattern.cc',
   'preps.cc',
@@ -259,8 +296,7 @@ cxx_sources = files(
   'quota.cc',
   'server.cc',
   'sqlite_client.cc',
-  'sqlite_db.cc',
-  'sqlite_db_codec.cc',
+  'sqlite_store.cc',
   'storage.cc',
   'str_intern.cc',
   'streams.cc',
@@ -286,6 +322,26 @@ if mysql_dep.found()
     pic: false,
   )
   moo_deps += mysql_dep
+endif
+
+if mdbx_vendored
+  mdbx_lib = static_library('mdbx_vendored',
+    ['mdbx/mdbx.c', 'mdbx/mdbx.c++'],
+    c_args: ['-DNDEBUG', '-DMDBX_BUILD_CXX=1', '-DMDBX_BUILD_SHARED_LIBRARY=0', '-DMDBX_DEBUG=0', '-DMDBX_BUILD_FLAGS="meson"'],
+    cpp_args: ['-DNDEBUG', '-DMDBX_BUILD_CXX=1', '-DMDBX_BUILD_SHARED_LIBRARY=0', '-DMDBX_DEBUG=0', '-DMDBX_BUILD_FLAGS="meson"'],
+    dependencies: [threads_dep],
+    override_options: ['warning_level=0'],
+    pic: false,
+  )
+  moo_libs += mdbx_lib
+  cxx_sources += files('mdbx_store.cc')
+elif mdbx_dep.found()
+  moo_deps += mdbx_dep
+  cxx_sources += files('mdbx_store.cc')
+endif
+
+if lz4_dep.found()
+  moo_deps += lz4_dep
 endif
 
 executable('moo', c_sources, cxx_sources, parser,

@@ -704,7 +704,17 @@ public:
 				 * everything, negative for the backend's
 				 * default).  Called whenever the server
 				 * options are loaded, with the value of
-				 * $server_options.sqlite_cache_mb.
+				 * $server_options.db_cache_mb (falling back
+				 * to sqlite_cache_mb).
+				 */
+
+    virtual void set_compression(int enabled) {}
+				/* For a backend that supports optional value
+				 * compression (e.g. libmdbx + LZ4): 0 to
+				 * disable, >0 to enable, negative for the
+				 * backend's default.  Called whenever the
+				 * server options are loaded, with the value
+				 * of $server_options.db_compress.
 				 */
 
     /**** runtime state ****/
@@ -725,13 +735,16 @@ extern Database *create_database(const char *backend);
 				 * backend.
 				 */
 
+extern const char *detect_db_format(const char *input_db);
+				/* Inspects INPUT_DB's header and returns
+				 * "sqlite", "mdbx", or "flatfile".
+				 */
+
 extern const char *select_backend(const char *input_db,
 				  const char *dump_format);
 				/* Returns the name of the backend that should
 				 * load INPUT_DB (which may be null) and write
-				 * it in DUMP_FORMAT (null for the default):
-				 * "sqlite" if either is an SQLite database,
-				 * otherwise "flatfile".
+				 * it in DUMP_FORMAT (null for the default).
 				 */
 
 #endif				/* !Database_h */

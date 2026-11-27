@@ -1607,9 +1607,16 @@ read_active_connections(DbReader& r)
     return 1;
 }
 
+#ifdef ENABLE_MDBX
+extern void mdbx_init_logging(void);
+#endif
+
 int
 main(int argc, char **argv)
 {
+#ifdef ENABLE_MDBX
+    mdbx_init_logging();
+#endif
     char *this_program = strdup(argv[0]);
     const char *log_file = 0;
     const char *script_file = 0;
@@ -1632,6 +1639,9 @@ main(int argc, char **argv)
 	    break;
 	case 'J':		/* Write the database as JSONL */
 	    dump_format = "jsonl";
+	    break;
+	case 'M':		/* Write the database as libmdbx */
+	    dump_format = "mdbx";
 	    break;
 	case 'S':		/* Write the database as SQLite */
 	    dump_format = "sqlite";
@@ -1726,7 +1736,7 @@ main(int argc, char **argv)
     if ((emergency && (script_file || script_line))
 	|| !db->initialize(&argc, &argv)
 	|| !network_initialize(argc, argv, &desc)) {
-	fprintf(stderr, "Usage: %s [-e] [-J|-S|-T] [-f script-file] [-c script-line] [-l log-file] %s %s\n",
+	fprintf(stderr, "Usage: %s [-e] [-J|-M|-S|-T] [-f script-file] [-c script-line] [-l log-file] %s %s\n",
 		this_program, db->usage_string(), network_usage_string());
 	fprintf(stderr, "Options:\n");
 	fprintf(stderr, "\t-e\t\temergency wizard mode\n");

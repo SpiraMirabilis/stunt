@@ -485,8 +485,14 @@ load_server_options(void)
 
 # undef _SVO_DO
 
-    db->set_cache_limit(server_int_option("sqlite_cache_mb", -1),
-			server_int_option("sqlite_cache_seconds", -1));
+    int cache_mb = server_int_option("db_cache_mb", -1);
+    if (cache_mb < 0)
+	cache_mb = server_int_option("sqlite_cache_mb", -1);
+    int cache_sec = server_int_option("db_cache_seconds", -1);
+    if (cache_sec < 0)
+	cache_sec = server_int_option("sqlite_cache_seconds", -1);
+    db->set_cache_limit(cache_mb, cache_sec);
+    db->set_compression(server_int_option("db_compress", -1));
 }
 
 static package

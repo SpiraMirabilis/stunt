@@ -79,8 +79,9 @@ typedef struct Pval {
 enum {
     PV_LARGE = 1,		/* a value that is unloaded on its own */
     PV_REFERENCED = 2,		/* read since the backend last looked */
-    PV_IDLE_1 = 4,		/* the bits from here up count how often the */
-    PV_IDLE_MAX = 63		/* backend has looked since then, to this */
+    PV_EXTERNAL = 4,		/* stored out-of-line in `largevals' */
+    PV_IDLE_1 = 8,		/* the bits from here up count how often the */
+    PV_IDLE_MAX = 31		/* backend has looked since then, to this */
 };
 
 /* In a property value slot: the value is not in memory; see need_value(). */
@@ -408,7 +409,8 @@ protected:
 	int index;		/* -1 if not found */
     };
 
-    /* A property value read from a JSONL record, waiting for the whole
+public:
+    /* A property value read from a JSONL/SQLite record, waiting for the whole
      * hierarchy to be loaded so its slot can be computed.
      */
     struct PendingPropval {
@@ -419,6 +421,8 @@ protected:
 	int owner;
 	int perms;
     };
+
+protected:
 
     enum Dump_Reason {
 	DUMP_SHUTDOWN, DUMP_CHECKPOINT, DUMP_PANIC

@@ -1402,7 +1402,7 @@ FlatFileDatabase::is_own_file(const char *path)
      * written to `<name>.#<n>#'.
      */
     static const char *const suffixes[] = {
-	"", "-wal", "-shm", "-journal", ".#new#", ".PANIC"
+	"", "-wal", "-shm", "-journal", "-lck", ".#new#", ".PANIC"
     };
     struct stat st;
 

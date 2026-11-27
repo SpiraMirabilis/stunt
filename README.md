@@ -15,7 +15,7 @@ kit.
 
 | Area | Summary | Details |
 |---|---|---|
-| Database | A pluggable database layer with three formats: text, JSONL and SQLite | `README.sqlite` |
+| Database | A pluggable database layer with four formats: text, JSONL, SQLite and libmdbx | `README.sqlite`, `README.mdbx` |
 | Strings | Unicode text, indexed by character; any character allowed | `README.unicode` |
 | Bytes | A type for raw bytes, `b"..."` | `README.unicode` |
 | Colours | A type for terminal colours, `$#FF8800` and `$#yellow` | `README.color` |
@@ -28,11 +28,12 @@ The server's database code sits behind one interface (`database.h`), so
 the format on disk is a choice. The input format is detected; an option
 picks the output format:
 
-    moo [-J|-S|-T] ... input-db output-db [port]
+    moo [-J|-M|-S|-T] ... input-db output-db [port]
 
     -T    text, the traditional format
     -J    JSONL, one JSON object per line
     -S    SQLite
+    -M    libmdbx (high-speed memory-mapped binary store)
 
 Without an option, an SQLite input is written as SQLite and anything else
 as text. For example:
