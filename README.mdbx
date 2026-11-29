@@ -1,7 +1,7 @@
 The libmdbx database backend
 ============================
 
-In addition to text, JSONL and SQLite, the server can keep its database in a
+In addition to text, moo-jsonl and SQLite, the server can keep its database in a
 libmdbx file (`-M`), sharing the same incremental background saving, lazy
 loading and cache eviction semantics as the SQLite backend while optimizing
 for minimum fault latency and maximum throughput:
@@ -29,13 +29,13 @@ Command line
 
     moo [-J|-M|-S|-T] ... input-db output-db [port]
 
-The input format (text, JSONL, SQLite or libmdbx) is detected automatically.
+The input format (text, moo-jsonl, SQLite or libmdbx) is detected automatically.
 The options select the output format:
 
     -M    write libmdbx
     -S    write SQLite
     -T    write text
-    -J    write JSONL
+    -J    write moo-jsonl (see README.jsonl)
 
 Cross-format conversion works directly in any direction, for example:
 

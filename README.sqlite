@@ -26,12 +26,12 @@ Command line
 
     moo [-J|-S|-T] ... input-db output-db [port]
 
-The format of the input database (text, JSONL or SQLite) is detected
+The format of the input database (text, moo-jsonl or SQLite) is detected
 automatically.  The options choose the format of the output database:
 
     -S    write SQLite
     -T    write text
-    -J    write JSONL
+    -J    write moo-jsonl (see README.jsonl)
 
 Without an option, an SQLite input is written as SQLite and anything else
 as text.  So:
@@ -43,7 +43,7 @@ as text.  So:
 When the input and output are the same SQLite file, the server works on it
 in place.  Otherwise the input is first copied to the output (through
 `output.#new#', renamed into place once it has been loaded), and the
-input is left alone.  A text or JSONL input is loaded in full and written
+input is left alone.  A text or moo-jsonl input is loaded in full and written
 out as a new database, which needs the memory to hold all of it once.
 The output must be a regular file.
 
@@ -129,7 +129,7 @@ Things to know:
     need first: adding, deleting or renaming a property loads the values
     of all descendants, as does chparent(); renumber() loads the whole
     database.
-  * Dumping to text or JSONL (-T, -J, or a panic) reads the whole
+  * Dumping to text or moo-jsonl (-T, -J, or a panic) reads the whole
     database; a panic dump unloads again as it goes.
   * The verb programs and property values that are loaded are counted in
     the commit log lines and at shutdown ("loads" and "evictions").
@@ -187,7 +187,7 @@ full and rewritten in the current schema when it is opened.  So is a
 database written before strings were Unicode (`db_version' below 14 in
 `meta'): its strings are converted as README.unicode describes.  `contents',
 `parents' and `children' are JSON.  To look at values, convert the
-database to JSONL:
+database to moo-jsonl:
 
     echo quit | moo -e -J db.sqlite db.jsonl 0
 

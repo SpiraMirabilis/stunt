@@ -1,0 +1,5 @@
+{"t":"header","format":"moo-jsonl","version":3,"source":{"server":"moor","version":"1.0.0","dialect":"moor"},"features":[],"max_object":2,"players":[{"obj":2}]}
+{"t":"object","id":{"obj":0},"name":"System Object","flags":["read"],"owner":{"obj":2},"location":{"obj":-1},"parents":[{"obj":1}],"last_move":null,"verbs":[{"names":["do_login_command"],"owner":{"obj":2},"perms":"rxd","args":["this","this"],"prep":"none","code":["return #2;"],"code_form":"source"}],"properties":[{"name":"root","owner":{"obj":2},"perms":"rc","value":{"obj":1}}],"overrides":[]}
+{"t":"object","id":{"obj":1},"name":"Root Class","flags":["read","fertile"],"owner":{"obj":2},"location":{"obj":-1},"parents":[],"last_move":null,"verbs":[],"properties":[{"name":"description","owner":{"obj":2},"perms":"rc","value":"You see nothing special."}],"overrides":[]}
+{"t":"object","id":{"obj":2},"name":"Wizard","flags":["player","programmer","wizard"],"owner":{"obj":2},"location":{"obj":-1},"parents":[{"obj":1}],"last_move":null,"verbs":[],"properties":[],"overrides":[{"definer":{"obj":1},"name":"description","value":"A wizard."}]}
+{"t":"end","objects":3}

@@ -1194,7 +1194,7 @@ FlatFileDatabase::dump_database(Dump_Reason reason)
 	int written;
 
 	if (dump_json)
-	    written = write_json_file(f, reason_names[reason]);
+	    written = write_jsonl_file(f, reason_names[reason]);
 	else {
 	    DbWriter writer(f);
 	    written = write_db_file(writer, reason_names[reason]);
@@ -1283,15 +1283,16 @@ FlatFileDatabase::load(void)
 
     oklog("LOADING: %s\n", input_db_name);
 
-    /* A JSONL dump starts with `{'; the text format with `**'. */
+    /* A moo-jsonl dump starts with `{', or with the gzip magic number if
+     * it is compressed; the text format with `**'. */
     int c = fgetc(input_db);
     int loaded;
 
     if (c != EOF)
 	ungetc(c, input_db);
-    if (c == '{') {
-	oklog("LOADING: (JSONL format)\n");
-	loaded = read_json_file(input_db);
+    if (c == '{' || c == 0x1f) {
+	oklog("LOADING: (moo-jsonl format)\n");
+	loaded = read_jsonl_file();
     } else {
 	DbReader reader(input_db);
 	loaded = read_db_file(reader);

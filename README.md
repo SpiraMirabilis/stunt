@@ -15,7 +15,7 @@ kit.
 
 | Area | Summary | Details |
 |---|---|---|
-| Database | A pluggable database layer with four formats: text, JSONL, SQLite and libmdbx | `README.sqlite`, `README.mdbx` |
+| Database | A pluggable database layer with four formats: text, moo-jsonl (shared with mooR and ToastStunt), SQLite and libmdbx | `README.sqlite`, `README.mdbx`, `README.jsonl` |
 | Strings | Unicode text, indexed by character; any character allowed | `README.unicode` |
 | Bytes | A type for raw bytes, `b"..."` | `README.unicode` |
 | Colours | A type for terminal colours, `$#FF8800` and `$#yellow` | `README.color` |
@@ -31,7 +31,7 @@ picks the output format:
     moo [-J|-M|-S|-T] ... input-db output-db [port]
 
     -T    text, the traditional format
-    -J    JSONL, one JSON object per line
+    -J    moo-jsonl, one JSON object per line (see README.jsonl)
     -S    SQLite
     -M    libmdbx (high-speed memory-mapped binary store)
 

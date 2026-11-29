@@ -1,0 +1,120 @@
+The moo-jsonl dump format
+=========================
+
+`-J' writes the database in moo-jsonl, version 3: a JSON Lines format
+that mooR, ToastStunt and other MOO servers share, for moving a world from
+one server to another and for reading it with other tools.  When the name
+of the output ends in `.gz', it is compressed with gzip; a compressed
+input is recognized.  Both need a server built with zlib (README.md
+describes the build; `-Dzlib=disabled' leaves it out).
+
+    echo quit | moo -e -J Minimal.db minimal.jsonl 0     convert text to moo-jsonl
+    echo quit | moo -e -T minimal.jsonl minimal.db 0     and back
+
+Records
+-------
+
+Each line is one record:
+
+    {"t":"header","format":"moo-jsonl","version":3,
+     "source":{"server":"stunt","version":"1.8.3","dialect":"stunt"},
+     "features":["anon","map"],"max_object":1234,"players":[{"obj":2}]}
+    {"t":"object","id":{"obj":0},...}       one for each object
+    {"t":"object","id":{"anon":0},...}      anonymous objects come last
+    {"t":"runtime","server":"stunt",...}
+    {"t":"object","id":{"anon":5},...}      those only queued tasks refer to
+    {"t":"end","objects":1240}
+
+`features' lists the optional kinds of data the dump holds (`anon',
+`anonymous_flag', `bytes', `color', `float', `map',
+`multiple_inheritance'), so that a reader can refuse it on the first line.
+`max_object' is the highest object number allocated; numbers without a
+record are recycled.  `players' is the list players() returns, in its
+order, and names exactly the objects with the `player' flag.  `end' counts
+the object records, so that a cut-off file is noticed.
+
+Nothing in a record is a server's internal number.  An object record
+looks like this:
+
+    {"t":"object","id":{"obj":5},"name":"Example",
+     "flags":["read","fertile"],"owner":{"obj":2},"location":{"obj":-1},
+     "parents":[{"obj":1}],"contents":[{"obj":7},{"obj":6}],
+     "verbs":[{"names":["look","l"],"owner":{"obj":2},"perms":"rxd",
+               "args":["this","none"],"prep":"none",
+               "code":["return this.name;"],"code_form":"source"}],
+     "properties":[{"name":"color","owner":{"obj":2},"perms":"rc","value":"red"}],
+     "overrides":[{"definer":{"obj":1},"name":"description","value":"An example."}]}
+
+  * `flags' are `player', `programmer', `wizard', `read', `write',
+    `fertile' and `anonymous'.
+  * Contents and children are not stored: they follow from locations and
+    parents.  `contents' and `children', when an object has more than
+    one, only give their order.
+  * A verb's `perms' are letters from `rwxd', `args' the direct and
+    indirect object specifiers, and `prep' `any', `none' or the
+    preposition as verb_args() gives it.  `code' holds its lines, the
+    text as written ("code_form":"source") or the listing rebuilt from the
+    program ("listing"; see README.source), or is null for a verb that has
+    no program.
+  * `properties' are those the object defines, with the owner and
+    permissions (`rwc') of its own slot.  A clear value has no `value'.
+  * `overrides' are the inherited properties whose value is set here or
+    whose owner or permissions differ from the baseline: the definer's own
+    slot, except that a property with `c' is owned by the object's owner.
+    An override gives only what differs.
+
+Values are JSON where JSON has the type (integers, strings and lists);
+everything else is a single-key object: {"obj":5}, {"anon":0},
+{"float":1.5}, {"err":"E_PERM"}, {"map":[[key, value], ...]},
+{"bytes":"..."} (base64), {"color":"FFFF00"} or {"color":"yellow"}, and
+{"none":true}.  An invalid anonymous object is {"anon":null}.  Anonymous
+objects are numbered from 0 in the order the dump reaches them, and each
+has its record.
+
+The runtime record holds the queue of forked and suspended tasks, the
+values waiting to be recycled and the connections, as the text format
+writes them.  It is this server's own; another server, ToastStunt
+included, ignores it, and this server ignores theirs.
+
+Reading other servers' dumps
+----------------------------
+
+The records may come in any order.  The server ignores what it has no
+place for (the `uuid's and `metadata' that mooR writes, the `last_move'
+of ToastStunt's objects, and another server's runtime record) and compiles
+verb code as its own MOO, whatever the `dialect'; calls of built-in
+functions it does not have compile as call_function().
+
+What it cannot represent fails the load, unless MOO_JSONL_POLICY is
+`substitute' in the environment.  Then it replaces what it can and logs
+how often it did, by kind:
+
+    In the dump                                   Is loaded as
+    a boolean (true, false)                       1 or 0
+    a waif                                        #-1
+    an integer that does not fit in 32 bits       the largest or smallest one
+                                                  (ToastStunt, whose integers
+                                                  have 64 bits, sets #0.maxint
+                                                  and #0.minint to its own)
+    a symbol ({"sym":"name"})                     the string
+    an error this server does not have            E_NONE
+    an error with a message or value              the error alone
+    the `o' (clobber) property permission         the other permissions
+    a native verb, or code that does not compile  a verb with an empty program
+    keys of a map that are equal here ("A", "a")  the last of them
+    an anonymous object as a map key              the map without that entry
+    a flag this server does not have              the object without it
+    `players' that differ from the player flags   the flagged objects, in that
+                                                  order, then the others
+
+UUID objects, flyweights, lambdas and the preposition
+`named/called/known as' fail the load either way.
+
+Written and read back, a database is the same, except that verb names
+separated by more than one space are separated by one, verb permission
+bits other than `rwxd' are dropped, and an object whose parents were
+given as a list of one ({#1}) is stored with that parent alone (#1), as
+create(#1) stores it; parents() returns {#1} either way.
+
+The JSONL files of earlier versions of this server (`stunt-jsonl') are not
+read: convert them to text or SQLite with the server that wrote them.

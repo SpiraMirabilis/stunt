@@ -7,6 +7,9 @@ option('mdbx', type: 'feature', value: 'auto',
 option('lz4', type: 'feature', value: 'auto',
        description: 'LZ4 compression for large values in the libmdbx backend')
 
+option('zlib', type: 'feature', value: 'auto',
+       description: 'gzip-compressed moo-jsonl dumps (needs zlib)')
+
 option('random_device', type: 'string', value: '',
        description: 'File to seed the random number generator from (default: /dev/random if it exists)')
 

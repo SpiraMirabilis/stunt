@@ -1,0 +1,5 @@
+{"t":"header","format":"moo-jsonl","version":3,"source":{"server":"moor","version":"1.0.0","dialect":"moor"},"features":["anon"],"max_object":2,"players":[{"obj":2}]}
+{"t":"object","id":{"obj":1},"name":"Root","flags":["read","fertile"],"owner":{"obj":2},"location":{"obj":-1},"parents":[],"last_move":null,"verbs":[],"properties":[{"name":"ref_a","owner":{"obj":2},"perms":"rc","value":{"anon":0}},{"name":"ref_b","owner":{"obj":2},"perms":"rc","value":[{"anon":0}]}],"overrides":[]}
+{"t":"object","id":{"obj":2},"name":"Wizard","flags":["player","programmer","wizard"],"owner":{"obj":2},"location":{"obj":-1},"parents":[{"obj":1}],"last_move":null,"verbs":[],"properties":[],"overrides":[]}
+{"t":"object","id":{"anon":0},"name":"*anonymous*","flags":[],"owner":{"obj":2},"location":{"obj":-1},"parents":[{"obj":1}],"last_move":null,"verbs":[],"properties":[{"name":"tag","owner":{"obj":2},"perms":"rc","value":"shared"}],"overrides":[]}
+{"t":"end","objects":3}

@@ -184,8 +184,8 @@ when they are valid UTF-8 and as Latin-1 otherwise.  (So a one-character
 string holding the byte 255 becomes the character 255; on a "latin-1"
 connection it is sent as that byte again.)
 
-JSONL dumps and SQLite databases store UTF-8.  A bytes value is
-{"b64":"<base64>"} in JSONL and a BLOB with type 13 in SQLite.  An SQLite
+moo-jsonl dumps and SQLite databases store UTF-8.  A bytes value is
+{"bytes":"<base64>"} in moo-jsonl and a BLOB with type 13 in SQLite.  An SQLite
 database written before Unicode strings is loaded in full and rewritten
 once when it is first opened.
 

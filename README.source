@@ -84,9 +84,9 @@ the first number of its header says which part of the program it runs
 other forked tasks that number is 0 and the body of the fork statement
 is written as a program of its own, as before.
 
-JSONL.  A verb has either "code" (the lines of the listing) or "source"
-(the lines as written).  The header says "db_version": 15; files that
-say 13 or 14 are read as before.
+moo-jsonl.  A verb's "code" holds its lines, with "code_form": "source"
+when they are the text as written and "listing" when they were rebuilt
+from the program (see README.jsonl).
 
 SQLite.  `verbs.code' holds either form, and the column `written' is 1
 when it is the text as written.  `db_version' in `meta' is 15.  A

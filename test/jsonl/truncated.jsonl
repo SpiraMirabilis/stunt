@@ -1,0 +1,2 @@
+{"t":"header","format":"moo-jsonl","version":3,"source":{"server":"moor","version":"1.0.0","dialect":"moor"},"features":[],"max_object":1,"players":[]}
+{"t":"object","id":{"obj":1},"name":"Root","flags":["read"],"owner":{"obj":1},"location":{"obj":-1},"parents":[],"last_move":null,"verbs":[],"properties":[],"overrides":[]}

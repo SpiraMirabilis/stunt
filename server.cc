@@ -1637,7 +1637,7 @@ main(int argc, char **argv)
 	case 'e':		/* Emergency wizard mode */
 	    emergency = 1;
 	    break;
-	case 'J':		/* Write the database as JSONL */
+	case 'J':		/* Write the database as moo-jsonl */
 	    dump_format = "jsonl";
 	    break;
 	case 'M':		/* Write the database as libmdbx */
@@ -1743,7 +1743,7 @@ main(int argc, char **argv)
 	fprintf(stderr, "\t-f\t\tfile to load and pass to `#0:do_start_script()'\n");
 	fprintf(stderr, "\t-c\t\tline to pass to `#0:do_start_script()'\n");
 	fprintf(stderr, "\t-l\t\toptional log file\n");
-	fprintf(stderr, "\t-J\t\twrite the database in JSONL format\n");
+	fprintf(stderr, "\t-J\t\twrite the database in moo-jsonl format\n");
 	fprintf(stderr, "\t-S\t\twrite the database in SQLite format\n");
 	fprintf(stderr, "\t-T\t\twrite the database in text format\n");
 	fprintf(stderr, "\t\t\t(the input format is detected; by default an SQLite\n");

@@ -310,6 +310,9 @@
 /* Define this if liblz4 is available for compressing large values. */
 #mesondefine ENABLE_LZ4
 
+/* Define this if zlib is available for gzip-compressed moo-jsonl dumps. */
+#mesondefine ENABLE_ZLIB
+
 /* The following code figures out how to express a 32-bit integer type on your
  * machine.
  */

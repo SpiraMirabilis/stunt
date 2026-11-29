@@ -166,8 +166,24 @@ if not lz4_opt.disabled()
   endif
 endif
 
+# zlib reads and writes gzip-compressed moo-jsonl dumps.
+zlib_opt = get_option('zlib')
+zlib_dep = dependency('', required: false)
+if not zlib_opt.disabled()
+  zlib_dep = dependency('zlib', required: false)
+  if not zlib_dep.found()
+    zlib_dep = cc.find_library('z', has_headers: 'zlib.h', required: false)
+  endif
+  if zlib_opt.enabled() and not zlib_dep.found()
+    error('-Dzlib=enabled, but zlib was not found.  Install its development package (Debian/Ubuntu: zlib1g-dev).')
+  endif
+endif
+
 if mdbx_dep.found() or mdbx_vendored
   conf.set('ENABLE_MDBX', 1)
+endif
+if zlib_dep.found()
+  conf.set('ENABLE_ZLIB', 1)
 endif
 if lz4_dep.found()
   conf.set('ENABLE_LZ4', 1)
@@ -270,6 +286,7 @@ cxx_sources = files(
   'fileio.cc',
   'flatfile_db_dump.cc',
   'flatfile_db_json.cc',
+  'flatfile_db_jsonl.cc',
   'flatfile_db_objects.cc',
   'flatfile_db_properties.cc',
   'flatfile_db_verbs.cc',
@@ -312,6 +329,9 @@ cxx_sources = files(
 )
 
 moo_deps = [threads_dep, m_dep, crypt_dep, sqlite_dep]
+if zlib_dep.found()
+  moo_deps += zlib_dep
+endif
 moo_libs = []
 
 if mysql_dep.found()

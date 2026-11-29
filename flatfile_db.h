@@ -160,7 +160,7 @@ typedef struct Object4 {
     Pval *propval;
 } Object4;
 
-struct JNode;			/* see flatfile_db_json.cc */
+struct JNode;			/* see json_lines.h */
 class JsonWriter;
 
 class FlatFileDatabase : public Database
@@ -410,8 +410,8 @@ protected:
     };
 
 public:
-    /* A property value read from a JSONL/SQLite record, waiting for the whole
-     * hierarchy to be loaded so its slot can be computed.
+    /* A property value read from the SQLite backend, waiting for the
+     * whole hierarchy to be loaded so its slot can be computed.
      */
     struct PendingPropval {
 	Object *object;
@@ -547,18 +547,20 @@ protected:
     int verbcache_neg_hit = 0;
     int verbcache_miss = 0;
 
-    /* JSONL dump format (flatfile_db_json.cc) */
+    /* The moo-jsonl dump format (flatfile_db_jsonl.cc). */
+    class JsonlOut;		/* a dump being written */
+    class JsonlIn;		/* a dump being read */
+    int write_jsonl_file(FILE *f, const char *reason);
+    int read_jsonl_file(void);	/* reads `input_db_name' */
+
+    /* The JSON encoding of values that the SQLite backend stores
+     * (flatfile_db_json.cc). */
     void priv_property_layout(Object *o,
 			      std::vector<std::pair<Object *, int> >& out);
     void json_gen_value(JsonWriter& g, Var v);
-    void json_write_object(FILE *f, Objid oid, int anonymous);
-    int write_json_file(FILE *f, const char *reason);
     Var json_value(const JNode& n);
-    void json_read_object(const JNode& rec, Object *o,
-			  std::vector<PendingPropval>& pending);
     bool json_place_propvals(Object *o, std::vector<PendingPropval>& pending,
 			     size_t begin, size_t end);
-    int read_json_file(FILE *f);
 
     /* Helpers shared with other backends (flatfile_db_json.cc). */
     std::string json_encode_value(Var v);
@@ -582,7 +584,7 @@ protected:
     static int replay_runtime_text(
 	const std::function<int(DbReader&)>& read, const std::string& text);
     static bool accept_stored_db_version(long long v);
-    bool dump_json = false;	/* write JSONL instead of the text format */
+    bool dump_json = false;	/* write moo-jsonl instead of the text format */
 
     /* DB files. */
     char *input_db_name = nullptr;
